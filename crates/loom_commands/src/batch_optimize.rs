@@ -114,7 +114,8 @@ pub fn execute(state: &mut AppState, c: Command) -> Result<Value, String> {
             let s: BatchOptimizeSettings = serde_json::from_value(v).map_err(|e| format!("{name}: {e}"))?;
             check(&s)?;
             state.batch_optimize = s;
-            Ok(json!({ name: serde_json::to_value(&state.batch_optimize).unwrap_or_default()[&name].clone() }))
+            let now = serde_json::to_value(&state.batch_optimize).unwrap_or_default()[&name].clone();
+            Ok(json!({ name: now }))
         }
         Command::RunBatchOptimization => run(state),
         _ => unreachable!(),

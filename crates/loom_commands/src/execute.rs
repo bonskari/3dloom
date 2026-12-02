@@ -3953,6 +3953,7 @@ fn toggle_pick_mode(state: &mut AppState, mode: PickMode) -> Result<Value, Strin
 /// Boolean compound; A's stack collapses into operand A.
 /// Utilities > Collapse > Collapse Selected (see the command's text).
 fn collapse_selected(state: &mut AppState, output: u32, collapse_to: u32, boolean: u32) -> Result<Value, String> {
+    use Command as C;
     let ids: Vec<NodeId> = state
         .selection
         .iter()
