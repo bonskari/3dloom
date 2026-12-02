@@ -3528,12 +3528,24 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             if state.selection_locked || state.edit_working_pivot {
                 return Ok(json!({ "locked": true }));
             }
-            let ids: BTreeSet<NodeId> = ids
+            let order: Vec<NodeId> = ids
                 .into_iter()
                 .map(NodeId)
                 .filter(|id| state.scene.node(*id).is_some_and(|n| state.is_selectable(n)))
                 .map(|id| state.selection_target(id))
                 .collect();
+            let ids: BTreeSet<NodeId> = order.iter().copied().collect();
+            // The pick order follows the order the ids are given in.
+            if op == SelectOp::Replace {
+                state.pick_order.clear();
+            }
+            if op != SelectOp::Subtract {
+                for id in order {
+                    if !state.pick_order.contains(&id) {
+                        state.pick_order.push(id);
+                    }
+                }
+            }
             match op {
                 SelectOp::Replace => state.selection = ids,
                 SelectOp::Add => state.selection.extend(ids),

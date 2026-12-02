@@ -38,6 +38,9 @@ fn collector_exercise_multiple_edits_relative_and_notes() {
     for i in 0..3 {
         execute(&mut s, Command::CollectorSelectParameter { rollout: 0, index: i, on: None }).unwrap();
     }
+    // The exercise sets all three to 0 first (Reset Selected).
+    execute(&mut s, Command::CollectorReset { all: false }).unwrap();
+    assert_eq!(pos(&s, a), glam::Vec3::ZERO);
     execute(&mut s, Command::CollectorSetMode { multiple_edits: Some(true), relative: None }).unwrap();
     execute(&mut s, Command::CollectorSetValue { rollout: 0, index: 1, value: 30.0 }).unwrap();
     assert_eq!(pos(&s, a), glam::Vec3::splat(30.0), "all three change by the same amount");

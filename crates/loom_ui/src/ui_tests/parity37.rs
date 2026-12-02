@@ -106,6 +106,9 @@ fn parameter_collector_multiple_edits_and_relative() {
         h.click(b.center());
     }
     assert_eq!(h.app.state.scene.collector.current().unwrap().selected().count(), 3);
+    // All three to 0 first, as the exercise does.
+    pc_button(&mut h, "Reset Selected");
+    assert_eq!(pos(&h, a), glam::Vec3::ZERO);
     pc_button(&mut h, "Multiple Edits");
     assert!(h.app.state.collector_multiple_edits);
     let y = h.spinner_after("Position Y");
