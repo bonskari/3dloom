@@ -249,6 +249,7 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
                     });
                     ui.horizontal(|ui| number(ui, app, "Handle Size", "Handle Size:", 2.0..=7.0, 0));
                     check(ui, app, "Draw Links as Lines", "Draw Links as Lines");
+                    check(ui, app, "Backface Cull on Object Creation", "Backface Cull on Object Creation");
                     ui.horizontal(|ui| number(ui, app, "Grid Nudge Distance", "Grid Nudge Distance:", 0.0..=10_000.0, 3));
                 });
                 ui.group(|ui| {

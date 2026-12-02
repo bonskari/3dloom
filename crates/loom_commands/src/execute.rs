@@ -4130,6 +4130,7 @@ pub(crate) fn commit(state: &mut AppState, label: &str, change: Change) -> Resul
     if label.starts_with("Create") {
         unhide_created_categories(state, &change);
     }
+    let change = if label.starts_with("Create") && state.prefs.backface_cull_on_creation { backface_cull_new_nodes(&state.scene, change) } else { change };
     state.undo.commit(label, change, &mut state.scene)?;
     state.mesh_dirty = true;
     Ok(())
@@ -4163,6 +4164,18 @@ fn unhide_created_categories(state: &mut AppState, change: &Change) {
 /// Preferences > Layer Defaults: a node the change adds takes its display
 /// and rendering properties By Layer (Default to By Layer for New Nodes); a
 /// new light takes Renderable from its layer (New Lights Renderable By Layer).
+/// Preferences > Backface Cull on Object Creation: the created objects start with Backface Cull on.
+fn backface_cull_new_nodes(scene: &loom_scene::Scene, change: Change) -> Change {
+    match change {
+        Change::AddNode(mut n) if scene.node(n.id).is_none() => {
+            n.display.backface_cull = true;
+            Change::AddNode(n)
+        }
+        Change::Group(v) => Change::Group(v.into_iter().map(|c| backface_cull_new_nodes(scene, c)).collect()),
+        c => c,
+    }
+}
+
 fn by_layer_for_new_nodes(scene: &loom_scene::Scene, change: Change, all: bool, lights: bool) -> Change {
     match change {
         Change::AddNode(mut n) if scene.node(n.id).is_none() => {

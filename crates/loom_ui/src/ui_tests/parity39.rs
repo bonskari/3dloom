@@ -424,3 +424,23 @@ fn preferences_draw_links_as_lines() {
     assert!(h.app.state.prefs.links_as_lines);
     assert_eq!(diamonds(&h), 0, "plain lines");
 }
+
+/// Preferences > Viewports > Backface Cull on Object Creation: objects
+/// created after it is turned on start with Backface Cull on; earlier ones keep theirs.
+#[test]
+fn preferences_backface_cull_on_object_creation() {
+    let mut h = Harness::new();
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    let a = *h.app.state.selection.iter().next().unwrap();
+    assert!(!h.app.state.scene.node(a).unwrap().display.backface_cull);
+    h.cmd(Command::Preferences);
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
+    h.click(h.text_rect("Viewports", win).unwrap().center());
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
+    h.click(h.text_rect("Backface Cull on Object Creation", win).expect("the checkbox").center());
+    assert!(h.app.state.prefs.backface_cull_on_creation);
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Sphere, position: [30.0, 0.0, 0.0], size: [10.0; 3] });
+    let b = *h.app.state.selection.iter().next().unwrap();
+    assert!(h.app.state.scene.node(b).unwrap().display.backface_cull, "the new sphere culls its backfaces");
+    assert!(!h.app.state.scene.node(a).unwrap().display.backface_cull, "the box made before keeps its setting");
+}

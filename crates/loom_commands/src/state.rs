@@ -972,6 +972,10 @@ pub struct Prefs {
     /// Preferences > Viewports > Draw Links as Lines: Display Links draws
     /// plain lines, without the link shape (off: this build's default, the reference gives none).
     pub links_as_lines: bool,
+    /// Preferences > Viewports > Backface Cull on Object Creation: objects
+    /// created from here on start with Object Properties > Backface Cull on
+    /// (off: this build's default, the reference gives none).
+    pub backface_cull_on_creation: bool,
     /// Preferences > Viewports > Mouse Control: Zoom About Mouse Point (orthographic, perspective views).
     pub zoom_about_mouse_ortho: bool,
     pub zoom_about_mouse_persp: bool,
@@ -1112,6 +1116,7 @@ impl Default for Prefs {
             vertex_size: 2,
             handle_size: 3,
             links_as_lines: false,
+            backface_cull_on_creation: false,
             mask_to_safe_region: false,
             zoom_about_mouse_ortho: true,
             zoom_about_mouse_persp: false,
@@ -1231,6 +1236,7 @@ impl Prefs {
             "Vertex Size" => self.vertex_size as f64,
             "Handle Size" => self.handle_size as f64,
             "Draw Links as Lines" => b(self.links_as_lines),
+            "Backface Cull on Object Creation" => b(self.backface_cull_on_creation),
             "Zoom About Mouse Point Orthographic" => b(self.zoom_about_mouse_ortho),
             "Zoom About Mouse Point Perspective" => b(self.zoom_about_mouse_persp),
             "Right Click Menu over Selected Only" => b(self.right_click_selected_only),
@@ -1341,6 +1347,7 @@ impl Prefs {
             "Vertex Size" => self.vertex_size = v.round().clamp(2.0, 7.0) as u32,
             "Handle Size" => self.handle_size = v.round().clamp(2.0, 7.0) as u32,
             "Draw Links as Lines" => self.links_as_lines = on,
+            "Backface Cull on Object Creation" => self.backface_cull_on_creation = on,
             "Zoom About Mouse Point Orthographic" => self.zoom_about_mouse_ortho = on,
             "Zoom About Mouse Point Perspective" => self.zoom_about_mouse_persp = on,
             "Right Click Menu over Selected Only" => self.right_click_selected_only = on,
