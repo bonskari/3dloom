@@ -155,7 +155,7 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
         if ui.selectable_label(on, move_label).on_hover_text("Move the selected points").clicked() && !on {
             st.tool = Tool::Move;
         }
-        ui.menu_button("▾", |ui| {
+        ui.menu_button(crate::icons::DOWN, |ui| {
             for (label, t) in [("Move", Tool::Move), ("Move Horizontal", Tool::MoveHorizontal), ("Move Vertical", Tool::MoveVertical)] {
                 if ui.button(label).clicked() {
                     st.tool = t;
@@ -169,7 +169,7 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
         if ui.selectable_label(on, add_label).on_hover_text("Click in the graph to add a point").clicked() && !on {
             st.tool = Tool::AddCorner;
         }
-        ui.menu_button("▾ ", |ui| {
+        ui.menu_button(format!("{} ", crate::icons::DOWN), |ui| {
             for (label, t) in [("Add Corner Point", Tool::AddCorner), ("Add Bezier Point", Tool::AddBezier)] {
                 if ui.button(label).clicked() {
                     st.tool = t;

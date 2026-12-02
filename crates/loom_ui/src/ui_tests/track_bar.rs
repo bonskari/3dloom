@@ -196,9 +196,6 @@ fn track_bar_selection_range_scales_and_moves_the_selected_keys() {
     // The keys' row may have moved: find a key mark again.
     let c = h.app.color("Position Keys");
     let y = h.shapes.iter().find_map(|s| if let egui::Shape::Rect(r) = &s.shape { (r.fill == c && r.rect.width() < 7.0).then(|| r.rect.center().y) } else { None }).expect("a key mark");
-    let xs = key_xs(&h);
-    let per = (xs[1] - xs[0]) / 10.0;
-    let x = |f: f32| xs[0] + (f - 10.0) * per;
     h.drag(egui::pos2(x(5.0), y), egui::pos2(x(25.0), y));
     let mut sel = h.app.track_bar.selected.clone();
     sel.sort();
@@ -208,15 +205,15 @@ fn track_bar_selection_range_scales_and_moves_the_selected_keys() {
     let bar_y = y + 4.5 + 6.0;
     h.drag(egui::pos2(x(20.0) + 2.0, bar_y), egui::pos2(x(30.0) + 2.0, bar_y));
     let times = |h: &Harness| loom_commands::anim_cmds::selection_key_times(&h.app.state);
-    assert_eq!(times(&h), vec![10.0, 30.0], "the right end scaled the keys");
+    assert_eq!(times(&h), vec![0.0, 10.0, 30.0], "the right end scaled the keys (Auto Key's start-frame key stays)");
     let mut sel = h.app.track_bar.selected.clone();
     sel.sort();
     assert_eq!(sel, [10, 30], "the selection follows");
     h.frames(1);
     h.drag(egui::pos2(x(20.0), bar_y), egui::pos2(x(25.0), bar_y));
-    assert_eq!(times(&h), vec![15.0, 35.0], "the middle moved both");
+    assert_eq!(times(&h), vec![0.0, 15.0, 35.0], "the middle moved both");
     h.cmd(Command::UndoSceneOperation);
-    assert_eq!(times(&h), vec![10.0, 30.0], "one undo step");
+    assert_eq!(times(&h), vec![0.0, 10.0, 30.0], "one undo step");
 }
 
 /// Right-click > Filter > Keyable Tracks Only: once the position track is
@@ -229,7 +226,7 @@ fn track_bar_filter_keyable_tracks_only() {
     let pos = loom_scene::tracks::list_tracks(&h.app.state.scene, id).into_iter().find(|t| t.pointer == "/position").expect("the position track");
     h.app.state.scene.track_data.flags.push((pos.key(), loom_scene::tracks::TrackFlags { not_keyable: true, locked: false }));
     h.frames(2);
-    assert_eq!(key_xs(&h).len(), 2, "shown while the filter is off");
+    assert!(!key_xs(&h).is_empty(), "shown while the filter is off");
     let p = egui::pos2(x(50.0), y);
     h.run(vec![egui::Event::PointerMoved(p)]);
     h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);

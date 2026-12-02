@@ -31,6 +31,7 @@ fn type_into(h: &mut Harness, r: egui::Rect, text: &str) {
 #[test]
 fn collapse_utility_boolean_subtraction_makes_one_editable_mesh() {
     let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1600.0));
     h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
     let a = *h.app.state.selection.iter().next().unwrap();
     h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [5.0, 0.0, 0.0], size: [10.0; 3] });
@@ -60,6 +61,7 @@ fn collapse_utility_boolean_subtraction_makes_one_editable_mesh() {
 #[test]
 fn collapse_utility_modifier_stack_result_collapses_each_stack() {
     let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1600.0));
     h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
     let a = *h.app.state.selection.iter().next().unwrap();
     h.cmd(Command::AddModifier { name: "Bend".into() });
@@ -135,12 +137,12 @@ fn ring_falloff(h: &Harness) -> (Vec<[f32; 2]>, Vec<bool>) {
     (g.ring.curves.radial_falloff.clone(), g.ring.curves.radial_falloff_bezier.clone())
 }
 
-/// The curve dialog's graph: the biggest rect drawn in the window.
+/// The curve dialog's graph: the 160 px tall rect drawn in the window.
 fn graph_rect(h: &Harness, win: egui::Rect) -> egui::Rect {
     fn walk(s: &egui::Shape, win: egui::Rect, out: &mut Vec<egui::Rect>) {
         match s {
             egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, win, out)),
-            egui::Shape::Rect(r) if win.contains_rect(r.rect) && r.rect.height() > 150.0 => out.push(r.rect),
+            egui::Shape::Rect(r) if win.contains_rect(r.rect) && (r.rect.height() - 160.0).abs() < 1.0 => out.push(r.rect),
             _ => {}
         }
     }
@@ -158,7 +160,7 @@ fn lens_curve_dialog_bezier_point_value_fields_scale_pan_and_delete() {
     open_radial_falloff(&mut h);
     let cw = window_rect(&h, egui::Id::new("lens_curve_window"));
     // The second flyout arrow is Add Point's.
-    let arrows: Vec<egui::Rect> = h.find_all(Role::Button, "▾").into_iter().filter(|r| cw.contains(r.center())).collect();
+    let arrows: Vec<egui::Rect> = h.find_all(Role::Button, crate::icons::DOWN).into_iter().filter(|r| cw.contains(r.center())).collect();
     assert_eq!(arrows.len(), 2, "Move and Add Point flyouts");
     h.click(arrows.iter().max_by(|a, b| a.left().total_cmp(&b.left())).unwrap().center());
     h.frames(2);
