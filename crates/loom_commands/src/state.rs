@@ -2446,6 +2446,9 @@ pub struct AppState {
     /// Status bar coordinate display: Offset mode (vs Absolute).
     pub offset_mode: bool,
     pub status_prompt: String,
+    /// FBX Export > Warning manager: the exported file and the conversions
+    /// it reports, shown until closed.
+    pub export_warnings: Option<(String, Vec<String>)>,
     /// Edit > Hold buffer (in memory until the .loom format lands in phase 4).
     /// Auto Backup clock (`autosave::tick`).
     pub autosave: crate::autosave::AutosaveState,
@@ -2777,6 +2780,7 @@ impl AppState {
             fps: 30.0,
             offset_mode: false,
             status_prompt: "Click or click-and-drag to select objects".to_owned(),
+            export_warnings: None,
             autosave: crate::autosave::AutosaveState::default(),
             pending_file_action: None,
             exit_requested: false,

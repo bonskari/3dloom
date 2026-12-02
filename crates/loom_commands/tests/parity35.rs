@@ -108,3 +108,43 @@ fn parameter_notes_are_kept_with_the_attribute() {
     let a = &n.custom_attributes[0];
     assert_eq!((a.display_name.as_str(), a.url.as_str(), a.notes.as_str(), a.max), ("Shake", "https://example.org/rig", "drives the jitter", 9.0));
 }
+
+/// FBX Export > Advanced Options > UI: the Warning manager lists the
+/// conversions (a collapsed stack, an object with nothing to write, the
+/// axis); Generate log data writes them to the log after the file name and
+/// time, which are logged either way.
+#[test]
+fn fbx_export_warning_manager_and_log() {
+    let dir = std::env::temp_dir().join(format!("loom-p35-fbxlog-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("LOOM_CONFIG_DIR", &dir);
+    let mut s = AppState::new();
+    execute(&mut s, Command::CreatePrimitive { kind: loom_commands::PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] }).unwrap();
+    let box_name = s.scene.node(*s.selection.iter().next().unwrap()).unwrap().name.clone();
+    ok(&mut s, "Add Modifier", json!({ "name": "Bend" }));
+    let line = execute(&mut s, Command::LineStart { point: [30.0, 0.0, 0.0] }).unwrap()["id"].as_u64().unwrap();
+    execute(&mut s, Command::LineAddKnot { node: line, point: [40.0, 10.0, 0.0], smooth: false }).unwrap();
+    execute(&mut s, Command::LineEnd { node: line }).unwrap();
+    let line_name = s.scene.node(loom_scene::NodeId(line)).unwrap().name.clone();
+    let file = dir.join("scene.fbx");
+    let r = ok(&mut s, "Export File", json!({ "path": file.to_string_lossy() }));
+    let warnings: Vec<String> = r["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_owned()).collect();
+    assert!(warnings.contains(&format!("{box_name}: modifier stack collapsed into the mesh")), "{warnings:?}");
+    assert!(warnings.contains(&format!("{line_name}: no geometry to write; not exported")), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("Y-up")), "{warnings:?}");
+    let (shown_path, shown) = s.export_warnings.clone().expect("the Warning manager shows them");
+    assert_eq!((shown_path, shown), (file.to_string_lossy().into_owned(), warnings.clone()));
+    let log = std::fs::read_to_string(dir.join("FBX").join("Logs").join("FbxExport.log")).unwrap();
+    assert!(log.contains(&format!("Export {}", file.display())) && log.contains("Warning: ") && log.contains(&box_name), "{log}");
+    // Both off: nothing shown, the log gets the file name and time only.
+    s.export_warnings = None;
+    ok(&mut s, "Set Exchange Option", json!({ "dialog": "FBX Export", "name": "warning_manager", "value": false }));
+    ok(&mut s, "Set Exchange Option", json!({ "dialog": "FBX Export", "name": "generate_log", "value": false }));
+    let second = dir.join("again.fbx");
+    ok(&mut s, "Export File", json!({ "path": second.to_string_lossy() }));
+    assert!(s.export_warnings.is_none());
+    let log = std::fs::read_to_string(dir.join("FBX").join("Logs").join("FbxExport.log")).unwrap();
+    let tail = &log[log.find("again.fbx").expect("the second export logged")..];
+    assert!(!tail.contains("Warning: "), "{log}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

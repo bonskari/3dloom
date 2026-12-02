@@ -259,11 +259,38 @@ pub fn fbx_export(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
                         });
                     });
                 });
+                section(ui, "UI", true, |ui| {
+                    check(ui, app, D, "warning_manager", "Show Warning Manager", o.warning_manager);
+                    check(ui, app, D, "generate_log", "Generate Log Data", o.generate_log);
+                });
             });
         });
         buttons(ui, app, "OK", &mut done, true);
     });
     finish(app, done, open);
+}
+
+/// The Warning manager after an FBX export: the conversions the export
+/// applied, and where the log is; OK closes it.
+pub fn export_warnings(ctx: &egui::Context, app: &mut LoomApp) {
+    let Some((path, warnings)) = app.state.export_warnings.clone() else { return };
+    let mut open = true;
+    let mut ok = false;
+    egui::Window::new("FBX Export Warnings").id(egui::Id::new("fbx_export_warnings")).open(&mut open).collapsible(false).resizable(true).default_width(420.0).show(ctx, |ui| {
+        ui.label(format!("{} warning(s) exporting {}", warnings.len(), std::path::Path::new(&path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into_owned())));
+        egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+            for w in &warnings {
+                ui.label(format!("Warning: {w}"));
+            }
+        });
+        if let Some(log) = loom_commands::fbx_io::log_path() {
+            ui.weak(format!("Log: {}", log.display()));
+        }
+        ok = ui.button("OK").clicked();
+    });
+    if ok || !open {
+        app.state.export_warnings = None;
+    }
 }
 
 pub fn fbx_import(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {

@@ -1836,6 +1836,7 @@ impl LoomApp {
         toolbars::button_appearance(ctx, self);
         command_panel::utilities::measure_floater(ctx, self);
         command_panel::utilities::color_clipboard_floaters(ctx, self);
+        dialogs::exchange_options::export_warnings(ctx, self);
         uv_editor::show(ctx, self);
         track_view::show(ctx, self);
         scene_explorer::show(ctx, self);

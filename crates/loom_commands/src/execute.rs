@@ -403,7 +403,9 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             // OBJ Hidden Objects: hidden objects go too.
             let hidden = !crate::fbx_io::is_fbx(std::path::Path::new(&path)) && state.exchange.obj_export.hidden_objects;
             let ids: Vec<NodeId> = state.scene.nodes().filter(|n| hidden || state.is_visible(n)).map(|n| n.id).collect();
-            export_any(state, &ids, std::path::Path::new(&path))
+            let r = export_any(state, &ids, std::path::Path::new(&path))?;
+            show_export_warnings(state, &path, &r);
+            Ok(r)
         }
         C::SetExchangeOption { dialog, name, value } => {
             state.exchange.set(&dialog, &name, value)?;
@@ -467,7 +469,9 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
                 return Ok(json!({ "dialog": "ExportSelected" }));
             };
             let ids: Vec<NodeId> = state.selection.iter().copied().collect();
-            export_any(state, &ids, std::path::Path::new(&path))
+            let r = export_any(state, &ids, std::path::Path::new(&path))?;
+            show_export_warnings(state, &path, &r);
+            Ok(r)
         }
         C::MergeFile { path, names, duplicates, reparent } => {
             let Some(path) = path else {
@@ -4206,6 +4210,14 @@ pub(crate) fn load_document(state: &mut AppState, doc: crate::file::Document, fi
     state.dialog = None;
     state.file = file;
     state.mesh_dirty = true;
+}
+
+/// FBX Export with the Warning manager on: the export's warnings to show.
+fn show_export_warnings(state: &mut AppState, path: &str, r: &Value) {
+    let warnings: Vec<String> = r["warnings"].as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    if crate::fbx_io::is_fbx(std::path::Path::new(path)) && state.exchange.fbx_export.warning_manager && !warnings.is_empty() {
+        state.export_warnings = Some((path.to_owned(), warnings));
+    }
 }
 
 /// Export by extension: `.fbx` → FBX, anything else → OBJ.

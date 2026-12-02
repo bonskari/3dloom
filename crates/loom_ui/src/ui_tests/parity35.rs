@@ -154,3 +154,31 @@ fn parameter_collector_notes_rename_the_parameter() {
     h.cmd(Command::UndoSceneOperation);
     assert_eq!(h.app.state.scene.node(id).unwrap().custom_attributes[0].notes, "", "one undo step for the notes");
 }
+
+/// FBX Export: with Show Warning Manager on (the default) OK shows the
+/// export's warnings (a Bend collapsed into the mesh) and OK there closes
+/// them; with it clicked off, another export shows nothing.
+#[test]
+fn fbx_export_shows_the_warning_manager() {
+    let mut h = Harness::new();
+    h.app.native_file_dialogs = false;
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    h.cmd(Command::AddModifier { name: "Bend".into() });
+    let dir = exchange_dir("p35_warnings");
+    h.cmd(Command::ExportFile { path: None });
+    choose_file(&mut h, &dir.join("bent.fbx"), "Save");
+    click_option(&mut h, "OK", "fbx_export_options");
+    h.frames(2);
+    let win = options_rect(&h, "fbx_export_warnings");
+    assert!(texts_in(&h, win).iter().any(|(t, _)| t.contains("modifier stack collapsed")), "{:?}", texts_in(&h, win));
+    click_text(&mut h, "OK", win, 0.0);
+    assert!(h.app.state.export_warnings.is_none(), "OK closes the warnings");
+    h.cmd(Command::ExportFile { path: None });
+    choose_file(&mut h, &dir.join("again.fbx"), "Save");
+    click_option(&mut h, "Show Warning Manager", "fbx_export_options");
+    assert!(!h.app.state.exchange.fbx_export.warning_manager);
+    click_option(&mut h, "OK", "fbx_export_options");
+    h.frames(2);
+    assert!(dir.join("again.fbx").exists());
+    assert!(h.app.state.export_warnings.is_none(), "nothing to show with the Warning manager off");
+}

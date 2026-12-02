@@ -131,6 +131,12 @@ pub struct FbxExportOptions {
     pub ascii: bool,
     /// 7400 (FBX 2014/2015) or 7500 (FBX 2016 and later).
     pub version: u32,
+    // Advanced Options > UI
+    /// Show/hide Warning manager: the warnings window after an export.
+    pub warning_manager: bool,
+    /// Generate log data: the warnings go into the log file too (the file
+    /// name and time are logged either way).
+    pub generate_log: bool,
 }
 
 impl Default for FbxExportOptions {
@@ -172,6 +178,9 @@ impl Default for FbxExportOptions {
             up_axis: UpAxis::Y,
             ascii: false,
             version: 7400,
+            // Both on, as the reference states.
+            warning_manager: true,
+            generate_log: true,
         }
     }
 }

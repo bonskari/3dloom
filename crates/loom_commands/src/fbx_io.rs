@@ -462,6 +462,15 @@ pub fn export(state: &AppState, ids: &[NodeId], path: &Path) -> Result<Value, St
             })
         })
         .collect();
+    // The Warning manager's list: conversions the export applies.
+    let mut warnings: Vec<String> = Vec::new();
+    for id in &order {
+        let Some(n) = state.scene.node(*id) else { continue };
+        let left_out_by_option = (!o.cameras && matches!(n.object, ObjectKind::Camera { .. })) || (!o.lights && matches!(n.object, ObjectKind::Light(_)));
+        if !left_out_by_option && !exported.contains(id) {
+            warnings.push(format!("{}: no geometry to write; not exported", n.name));
+        }
+    }
     let index_of: BTreeMap<NodeId, usize> = exported.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let mut nodes: Vec<FbxNode> = Vec::new();
     let mut subdivision: Vec<(usize, u32, u32)> = Vec::new();
@@ -500,12 +509,16 @@ pub fn export(state: &AppState, ids: &[NodeId], path: &Path) -> Result<Value, St
                     }
                 }
                 let below = [skin_index, morph_index, turbo].into_iter().flatten().min();
+                if node.modifiers[..below.unwrap_or(node.modifiers.len())].iter().any(|s| s.enabled) {
+                    warnings.push(format!("{}: modifier stack collapsed into the mesh", node.name));
+                }
                 let mut mesh = match below {
                     Some(0) => node.object.display_output(),
                     Some(i) => state.scene.evaluated(id, Some(i - 1)).value.mesh.clone(),
                     None => state.scene.eval_mesh(id).value.mesh.clone(),
                 };
                 if mesh.face_count() == 0 {
+                    warnings.push(format!("{}: no faces; written as a null", node.name));
                     nodes.push(FbxNode { name: node.name.clone(), parent: node.parent.filter(|p| set.contains(p)).and_then(|p| index_of.get(&p).copied()), translation: node.transform.position.get(), rotation_deg: node.transform.rotation.get(), scale: node.transform.scale.get(), kind: FbxKind::Empty, skin: None, blend_shapes: Vec::new(), user_props: Vec::new() });
                     continue;
                 }
@@ -570,6 +583,7 @@ pub fn export(state: &AppState, ids: &[NodeId], path: &Path) -> Result<Value, St
             };
             skin = None;
             blend_shapes.clear();
+            warnings.push(format!("{}: converted to a bone (a skin deforms with it)", node.name));
             FbxKind::Bone { length: size, size: size * 0.25 }
         } else {
             kind
@@ -675,7 +689,39 @@ pub fn export(state: &AppState, ids: &[NodeId], path: &Path) -> Result<Value, St
     };
     let bytes = loom_fbx::write(&doc, &opts);
     std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(json!({ "path": path, "objects": count, "scale_factor": unit_metres(state) * 100.0 / opts.file_unit_cm }))
+    let scale_factor = unit_metres(state) * 100.0 / opts.file_unit_cm;
+    if (scale_factor - 1.0).abs() > 1e-6 {
+        warnings.push(format!("Scene units converted: scale factor {scale_factor}"));
+    }
+    if o.up_axis == UpAxis::Y {
+        warnings.push("Axis converted from Z-up to Y-up".into());
+    }
+    let log = write_log("Export", path, &warnings, o.generate_log);
+    Ok(json!({ "path": path, "objects": count, "scale_factor": scale_factor, "warnings": warnings, "log": log }))
+}
+
+/// The FBX log file (Advanced Options > UI > Generate log data): in the
+/// per-user config folder's FBX/Logs.
+pub fn log_path() -> Option<std::path::PathBuf> {
+    crate::settings::config_dir().map(|d| d.join("FBX").join("Logs").join("FbxExport.log"))
+}
+
+/// Appends an export to the log: the file name and time always, its
+/// warnings when Generate log data is on. The log's path, or None when it
+/// cannot be written.
+fn write_log(what: &str, path: &Path, warnings: &[String], with_warnings: bool) -> Option<std::path::PathBuf> {
+    use std::io::Write;
+    let log = log_path()?;
+    std::fs::create_dir_all(log.parent()?).ok()?;
+    let mut text = format!("{} {what} {}\n", crate::live::timestamp(std::time::SystemTime::now()), path.display());
+    if with_warnings {
+        for w in warnings {
+            text.push_str(&format!("  Warning: {w}\n"));
+        }
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&log).ok()?;
+    f.write_all(text.as_bytes()).ok()?;
+    Some(log)
 }
 
 
