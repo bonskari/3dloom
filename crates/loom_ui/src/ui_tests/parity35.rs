@@ -95,3 +95,27 @@ fn follow_bank_utility_applies_follow_to_the_selection() {
     h.click(h.find(Role::Button, "Close").center());
     assert_eq!(h.app.utility, crate::command_panel::utilities::Utility::None);
 }
+
+/// Customize > Configure User Paths: the Images entry sets the folder the
+/// bitmap file dialogs start in, Render Presets the presets' one.
+#[test]
+fn configure_user_paths_images_and_render_presets_folders() {
+    let mut h = Harness::new();
+    let dir = std::env::temp_dir().join(format!("loom-p35-images-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    h.cmd(Command::ConfigureUserPaths);
+    h.frames(2);
+    let win = window_rect(&h, egui::Id::new("Configure User Paths"));
+    for entry in ["Images", "Render Presets"] {
+        h.click(h.text_rect(entry, win).unwrap_or_else(|| panic!("{entry} listed")).center());
+        let field = h.text_rect("folder", window_rect(&h, egui::Id::new("Configure User Paths"))).expect("the folder field");
+        h.click(field.center());
+        h.run(vec![egui::Event::Text(dir.to_string_lossy().into_owned())]);
+        h.click(h.text_rect("Modify", window_rect(&h, egui::Id::new("Configure User Paths"))).unwrap().center());
+        assert_eq!(h.app.state.paths.dir(entry), Some(dir.as_path()), "{entry}");
+    }
+    for d in [loom_commands::Dialog::BackgroundFile, loom_commands::Dialog::MaterialBitmap, loom_commands::Dialog::LoadRenderPreset] {
+        assert_eq!(crate::dialogs::file_dialog::defaults(&h.app, d, "png").0, dir, "{d:?} starts in the folder");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

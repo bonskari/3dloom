@@ -626,6 +626,9 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
                 }
             }
             if let Some(q) = circular {
+                if q.len() != 4 {
+                    return Err("Circular Color: four colours, one per quadrant".into());
+                }
                 for (k, rgb) in q.into_iter().enumerate() {
                     c.circular[k] = colour(rgb)?;
                 }

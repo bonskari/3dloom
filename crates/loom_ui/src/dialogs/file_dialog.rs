@@ -36,7 +36,7 @@ pub fn clear_state(d: &mut egui::util::IdTypeMap) {
 }
 
 /// Where the dialog starts and the file name it offers.
-fn defaults(app: &LoomApp, dialog: Dialog, ext: &str) -> (PathBuf, String) {
+pub(crate) fn defaults(app: &LoomApp, dialog: Dialog, ext: &str) -> (PathBuf, String) {
     let name = match dialog {
         Dialog::SaveFileAs => app.state.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled.loom".into()),
         // Save Copy As proposes the file's name with the next free number.
@@ -52,6 +52,12 @@ fn defaults(app: &LoomApp, dialog: Dialog, ext: &str) -> (PathBuf, String) {
         Dialog::ArchiveFile => Some("Archives"),
         Dialog::SaveAnimation | Dialog::LoadAnimation => Some("Animations"),
         Dialog::RenderFile | Dialog::SaveRenderedImage | Dialog::ViewImageFile | Dialog::FileOutputFile { .. } | Dialog::RenderElementFile { .. } => Some("Render Output"),
+        Dialog::ExpressionFile { .. } => Some("Expressions"),
+        Dialog::PickTexture | Dialog::BackgroundFile | Dialog::MaterialMap { .. } | Dialog::MaterialBitmap | Dialog::PickUvTexture | Dialog::BitmapFit => Some("Images"),
+        Dialog::OpenMaterialLibrary | Dialog::MergeMaterialLibrary | Dialog::SaveMaterialLibrary => Some("Materials"),
+        Dialog::PhotometricWeb { .. } => Some("Photometric"),
+        Dialog::SaveRenderPreset | Dialog::LoadRenderPreset => Some("Render Presets"),
+        Dialog::AudioSoundFile => Some("Sounds"),
         _ => None,
     };
     if let Some(d) = entry.and_then(|e| app.state.paths.dir(e)) {

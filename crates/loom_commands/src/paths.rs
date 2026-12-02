@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The File I/O entries, in the panel's order.
-pub const FILE_IO: [&str; 8] = ["Animations", "Archives", "Auto Backup", "Export", "Import", "Render Output", "Scenes", "Viewport Captures"];
+pub const FILE_IO: [&str; 14] = [
+    "Animations", "Archives", "Auto Backup", "Export", "Expressions", "Images", "Import", "Materials", "Photometric", "Render Output", "Render Presets", "Scenes", "Sounds", "Viewport Captures",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
