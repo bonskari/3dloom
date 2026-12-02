@@ -148,6 +148,17 @@ fn rendering_tab(ui: &mut egui::Ui, app: &mut LoomApp) {
             if ui.checkbox(&mut clipping, "Viewport Clipping").changed() {
                 let _ = app.dispatch(Command::ViewportClipping);
             }
+            ui.horizontal(|ui| {
+                let mut fast = app.state.display.fast_view;
+                if ui.checkbox(&mut fast, "Fast View").changed() {
+                    let _ = app.dispatch(Command::SetFastView { on: Some(fast), nth: None });
+                }
+                ui.label("Nth Faces:");
+                let mut n = app.state.display.fast_view_nth;
+                if ui.add_enabled(app.state.display.fast_view, crate::spinner::spin(&mut n, 1..=1000u32)).changed() {
+                    let _ = app.dispatch(Command::SetFastView { on: None, nth: Some(n) });
+                }
+            });
         });
     });
     ui.separator();
@@ -235,7 +246,7 @@ fn lighting_tab(ui: &mut egui::Ui, app: &mut LoomApp) {
     let vp = app.state.active().clone();
     let to = apply_to(ui, "lighting");
     let set = |app: &mut LoomApp, scene: Option<bool>, lights: Option<u32>, hw: Option<bool>| {
-        let _ = app.dispatch(Command::SetViewportLighting { apply_to: to.clone(), scene_lights: scene, default_lights: lights, hardware: hw });
+        let _ = app.dispatch(Command::SetViewportLighting { apply_to: to.clone(), scene_lights: scene, default_lights: lights, hardware: hw, auto_selected: None });
     };
     ui.separator();
     ui.label(egui::RichText::new("Illuminate Scene With").strong());
@@ -253,6 +264,10 @@ fn lighting_tab(ui: &mut egui::Ui, app: &mut LoomApp) {
             set(app, None, Some(2), None);
         }
     });
+    let mut auto = vp.auto_selected_lights;
+    if ui.checkbox(&mut auto, "Auto Display Selected Lights").on_hover_text("With the default lights, the selected lights light this shaded view").changed() {
+        let _ = app.dispatch(Command::SetViewportLighting { apply_to: to.clone(), scene_lights: None, default_lights: None, hardware: None, auto_selected: Some(auto) });
+    }
     ui.separator();
     let mut shadows = vp.shadows;
     if ui.checkbox(&mut shadows, "Shadows").on_hover_text("The scene lights cast shadows in this shaded view").changed() {

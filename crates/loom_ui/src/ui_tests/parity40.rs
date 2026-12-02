@@ -157,3 +157,174 @@ fn preferences_environment_background_filter_and_low_res() {
     assert!(uploads(&h, n2).contains(&([64, 64], egui::TextureOptions::LINEAR)), "filtered: {:?}", uploads(&h, n2));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Viewport Configuration > Rendering Method > Fast View Nth Faces: on, the
+/// viewports draw only every Nth face (5 by default; the spinner sets N).
+#[test]
+fn rendering_method_fast_view_nth_faces() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    let id = *h.app.state.selection.iter().next().unwrap();
+    h.frames(2);
+    let faces = |h: &Harness| {
+        let i = h.app.world_meshes().iter().position(|(n, _)| *n == id).expect("drawn");
+        h.app.drawn_mesh(i).face_count()
+    };
+    let all = faces(&h);
+    assert!(all >= 6);
+    h.cmd(Command::ConfigureViewports { panel: Some("Rendering Method".into()) });
+    h.frames(2);
+    h.click(h.find(Role::CheckBox, "Fast View").center());
+    h.frames(2);
+    assert!(h.app.state.display.fast_view);
+    assert_eq!(faces(&h), all.div_ceil(5), "every 5th face drawn");
+    let spin = h.spinner_after("Nth Faces:");
+    h.drag(spin.center(), spin.center() + egui::vec2(0.0, 30.0));
+    h.frames(2);
+    let n = h.app.state.display.fast_view_nth as usize;
+    assert!(n < 5, "dragging down lowers N: {n}");
+    assert_eq!(faces(&h), all.div_ceil(n), "every {n}th face");
+    h.click(h.find(Role::CheckBox, "Fast View").center());
+    h.frames(2);
+    assert_eq!(faces(&h), all, "off: every face again");
+}
+
+/// Lighting and Shadows > Auto Display Selected Lights: a view lit by the
+/// default lights shows a selected light's light instead; with no light
+/// selected it is back on the default lights.
+#[test]
+fn lighting_auto_display_selected_lights() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    let red = h.app.dispatch(Command::CreateLight { kind: loom_commands::light::LightKind::Omni, position: [0.0, 0.0, 50.0], target: [0.0; 3] }).unwrap()["id"].as_u64().unwrap();
+    h.cmd(Command::SetParameter { id: red, name: "Color G".into(), value: 0.0 });
+    h.cmd(Command::SetParameter { id: red, name: "Color B".into(), value: 0.0 });
+    let lit = |h: &Harness| {
+        let vp = h.app.state.active().clone();
+        let s = crate::light_overlay::view_lighting(&h.app, &vp, glam::Mat4::IDENTITY, loom_render::ViewShading::default());
+        s.lights.iter().flatten().map(|l| l.color).collect::<Vec<_>>()
+    };
+    h.cmd(Command::ConfigureViewports { panel: Some("Lighting and Shadows".into()) });
+    h.frames(2);
+    h.click(h.find(Role::RadioButton, "Default Lights").center());
+    h.frames(2);
+    assert!(!h.app.state.active().scene_lights);
+    h.cmd(Command::SelectNodes { ids: vec![red], op: loom_commands::SelectOp::Replace });
+    let default = lit(&h);
+    assert!(default.iter().all(|c| c.y > 0.0), "white default lights: {default:?}");
+    h.click(h.find(Role::CheckBox, "Auto Display Selected Lights").center());
+    h.frames(2);
+    assert!(h.app.state.active().auto_selected_lights);
+    let sel = lit(&h);
+    assert!(sel.len() == 1 && sel[0].x > 0.0 && sel[0].y == 0.0, "the selected red light: {sel:?}");
+    h.cmd(Command::SelectNone);
+    assert_eq!(lit(&h), default, "nothing selected: the default lights");
+}
+
+/// Walkthrough Invert Vertical Rotation, Lock Horizontal Rotation and
+/// Increase / Decrease Rotation Sensitivity have no default keys: bound in
+/// Customize User Interface, their keys change what a walkthrough drag does.
+#[test]
+fn walkthrough_invert_lock_horizontal_and_rotation_sensitivity_keys() {
+    let mut h = Harness::new();
+    for (action, chord) in [
+        ("Walk Through Invert Vertical Rotation Toggle", "Ctrl+F5"),
+        ("Walk Through Lock Horizontal Rotation", "Ctrl+F6"),
+        ("Walk Through Increase Rotation Sensitivity", "Ctrl+F7"),
+        ("Walk Through Decrease Rotation Sensitivity", "Ctrl+F8"),
+    ] {
+        h.cmd(Command::AssignShortcut { group: "Main UI".into(), action: action.into(), chord: chord.into() });
+    }
+    let press = |h: &mut Harness, k: egui::Key| {
+        h.mods = egui::Modifiers::CTRL;
+        h.key(k);
+        h.mods = egui::Modifiers::NONE;
+    };
+    h.cmd(Command::WalkThroughViewMode);
+    let r = h.app.viewport_rects[h.app.state.active_viewport];
+    // The turn (yaw, pitch) of a drag by (dx, dy), from a level view.
+    let turn = |h: &mut Harness, dx: f32, dy: f32| {
+        h.cmd(Command::WalkThroughLevel);
+        let c = h.app.state.active().camera.clone();
+        h.drag(r.center(), r.center() + egui::vec2(dx, dy));
+        let n = h.app.state.active().camera.clone();
+        (n.yaw - c.yaw, n.pitch - c.pitch)
+    };
+    let (yaw, _) = turn(&mut h, 40.0, 0.0);
+    let (_, pitch) = turn(&mut h, 0.0, 30.0);
+    assert!(yaw.abs() > 1e-3 && pitch.abs() > 1e-3, "a drag turns and tilts: {yaw} {pitch}");
+    press(&mut h, egui::Key::F5);
+    assert!(h.app.state.walk.invert_vertical);
+    let (_, inv) = turn(&mut h, 0.0, 30.0);
+    assert!((inv + pitch).abs() < 1e-4, "inverted: the other way {inv} vs {pitch}");
+    press(&mut h, egui::Key::F5);
+    press(&mut h, egui::Key::F6);
+    assert!(h.app.state.walk.lock_horizontal);
+    let (y, p) = turn(&mut h, 40.0, 30.0);
+    assert!(y.abs() < 1e-6 && (p - pitch).abs() < 1e-4, "horizontal locked: tilt only ({y}, {p})");
+    press(&mut h, egui::Key::F6);
+    press(&mut h, egui::Key::F7);
+    let (y, _) = turn(&mut h, 40.0, 0.0);
+    assert!((y - 1.25 * yaw).abs() < 1e-4, "more sensitive: {y} vs {yaw}");
+    press(&mut h, egui::Key::F8);
+    press(&mut h, egui::Key::F8);
+    let (y, _) = turn(&mut h, 40.0, 0.0);
+    assert!((y - yaw / 1.25).abs() < 1e-4, "less sensitive: {y} vs {yaw}");
+}
+
+/// Right-click a key on the track bar: Key Properties and Delete Key list
+/// the keys of a List's entries (named "Position / <entry>"); the entry's
+/// key opens in Key Info, and Delete Key removes it from the entry.
+#[test]
+fn track_bar_key_menus_list_list_entry_keys() {
+    let mut h = Harness::new();
+    h.app.state.prefs.auto_key_default_frame = false;
+    let (y, x) = super::track_bar::keyed(&mut h, &[10]);
+    let id = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::AssignController { id: id.0, track: "Position".into(), controller: "Position List".into() });
+    h.cmd(Command::ListAddController { id: id.0, track: "Position".into(), controller: "Bezier Position".into() });
+    h.cmd(Command::ListSetActive { id: id.0, track: "Position".into(), index: 1 });
+    h.app.state.dialog = None;
+    h.cmd(Command::AutoKeyModeToggle);
+    h.cmd(Command::SetFrame { frame: 30 });
+    h.cmd(Command::MoveSelection { delta: [0.0, 5.0, 0.0], system: None });
+    h.cmd(Command::AutoKeyModeToggle);
+    h.cmd(Command::SetFrame { frame: 0 });
+    h.frames(2);
+    let entry_keys = |h: &Harness| -> loom_scene::param::KeyedTracks { serde_json::from_value(list_body(h, id, "Position")["items"][1]["controller"]["Keys"].clone()).expect("the entry is keyed") };
+    assert!(entry_keys(&h).tracks[1].key_at(30.0).is_some());
+    let open_menu = |h: &mut Harness, f: f32| {
+        let p = egui::pos2(x(f), y);
+        h.run(vec![egui::Event::PointerMoved(p)]);
+        h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+        h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+        h.frames(1);
+    };
+    let hover = |h: &mut Harness, label: &str| {
+        let at = h.find(Role::Button, label).center();
+        h.run(vec![egui::Event::PointerMoved(at)]);
+        h.frames(3);
+    };
+    let name = h.app.state.scene.node(id).unwrap().name.clone();
+    let item = format!("{name}: Position / Bezier Position Y");
+    // Key Properties > the entry's Y key: Key Info shows it.
+    open_menu(&mut h, 30.0);
+    hover(&mut h, "Key Properties");
+    h.click(h.find(Role::Button, &item).center());
+    h.frames(2);
+    assert_eq!(h.app.state.dialog, Some(loom_commands::Dialog::KeyInfo));
+    let (t, comp, ..) = loom_commands::track_view::first_selected_key(&h.app.state).expect("the key is selected");
+    assert_eq!((t.name.as_str(), comp), ("Position / Bezier Position", 1));
+    assert!(!h.text_rects(&format!("{name}\\Position / Bezier Position")).is_empty(), "Key Info names the entry");
+    h.app.state.dialog = None;
+    h.frames(1);
+    // Delete Key > the entry's Y key.
+    open_menu(&mut h, 30.0);
+    hover(&mut h, "Delete Key");
+    h.click(h.find(Role::Button, &item).center());
+    h.frames(1);
+    assert!(entry_keys(&h).tracks[1].key_at(30.0).is_none(), "deleted from the entry");
+    let first: loom_scene::param::KeyedTracks = serde_json::from_value(list_body(&h, id, "Position")["items"][0]["controller"]["Keys"].clone()).unwrap();
+    assert!(first.tracks[0].key_at(10.0).is_some(), "the first entry keeps its key");
+}

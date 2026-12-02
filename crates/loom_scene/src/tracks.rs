@@ -379,7 +379,80 @@ pub fn list_tracks(scene: &Scene, id: NodeId) -> Vec<TrackPath> {
     scene.node(id).map(node_tracks).unwrap_or_default()
 }
 
+/// The tracks inside a List controller track `t`: each entry's controller
+/// ("Position / Bezier Position", pointer `<t's>#<i>`) and its weight
+/// ("Position / Bezier Position Weight", `<t's>#<i>/weight`), as `reach`
+/// lets through (Active Only: the active entry's; Hide Weights: no weights).
+/// They are not among `node_tracks`, so edits of a whole node do not reach
+/// a List's keys twice; Track View key edits and the track bar menus use them.
+pub fn list_entry_tracks(node: &Node, t: &TrackPath, reach: crate::param::ListReach) -> Vec<TrackPath> {
+    let Some(p) = read_node(node, t) else { return Vec::new() };
+    let c = p.controller_json();
+    let Some(items) = c.get("List").and_then(crate::param::list_items_json) else { return Vec::new() };
+    let active = items.iter().position(|i| i["active"].as_bool() == Some(true)).unwrap_or(0);
+    let mut out = Vec::new();
+    for (i, it) in items.iter().enumerate() {
+        if reach.active_only && i != active {
+            continue;
+        }
+        let name = it["name"].as_str().unwrap_or_default();
+        out.push(TrackPath { node: t.node, owner: t.owner, pointer: format!("{}#{i}", t.pointer), name: format!("{} / {name}", t.name), ty: t.ty });
+        if !reach.hide_weights {
+            out.push(TrackPath { node: t.node, owner: t.owner, pointer: format!("{}#{i}/weight", t.pointer), name: format!("{} / {name} Weight", t.name), ty: ParamType::F32 });
+        }
+    }
+    out
+}
+
+/// A node's tracks with the List entries' tracks after their List.
+pub fn node_tracks_deep(node: &Node) -> Vec<TrackPath> {
+    let mut out = Vec::new();
+    for t in node_tracks(node) {
+        let entries = list_entry_tracks(node, &t, crate::param::ListReach::default());
+        out.push(t);
+        out.extend(entries);
+    }
+    out
+}
+
+/// A List entry track's List track (its pointer before `#`), the entry and
+/// whether it is the entry's weight.
+fn split_entry(t: &TrackPath) -> Option<(TrackPath, usize, bool)> {
+    let (base, rest) = t.pointer.split_once('#')?;
+    let (i, weight) = match rest.split_once('/') {
+        Some((i, "weight")) => (i, true),
+        Some(_) => return None,
+        None => (rest, false),
+    };
+    Some((TrackPath { node: t.node, owner: t.owner, pointer: base.to_owned(), name: String::new(), ty: t.ty }, i.parse().ok()?, weight))
+}
+
+/// The List track of `base` as a parameter (its value type from the owner).
+fn base_param(node: &Node, base: &TrackPath) -> Option<AnyParam> {
+    if base.owner == TrackOwner::Transform || base.owner == TrackOwner::Visibility {
+        return read_node(node, base);
+    }
+    let v = owner_json(node, base.owner)?;
+    let v = v.pointer(&base.pointer)?;
+    let ty = controller_ty(v.get("controller")?, false)?;
+    AnyParam::from_json(v, ty)
+}
+
+/// The entry's parameter inside the List's serialised parameter.
+fn entry_of(list: &Value, i: usize, weight: bool, ty: ParamType) -> Option<AnyParam> {
+    let it = crate::param::list_items_json(list.get("controller")?.get("List")?)?.get(i)?;
+    if weight {
+        Some(AnyParam::F32(crate::param::list_weight(&it["weight"])))
+    } else {
+        AnyParam::from_json(&serde_json::json!({ "controller": it["controller"] }), ty)
+    }
+}
+
 pub fn read_node(node: &Node, track: &TrackPath) -> Option<AnyParam> {
+    if let Some((base, i, weight)) = split_entry(track) {
+        let list = base_param(node, &base)?.to_json();
+        return entry_of(&list, i, weight, track.ty);
+    }
     if track.owner == TrackOwner::Visibility {
         return node.visibility.clone().map(AnyParam::F32);
     }
@@ -401,6 +474,28 @@ pub fn read(scene: &Scene, track: &TrackPath) -> Option<AnyParam> {
 
 /// Edits several tracks of one node, serialising each owner once.
 pub fn edit_node(node: &mut Node, tracks: &[TrackPath], mut f: impl FnMut(&TrackPath, &mut AnyParam)) -> Result<(), String> {
+    // List entry tracks: edited inside their List, which is written back.
+    for t in tracks {
+        let Some((base, i, weight)) = split_entry(t) else { continue };
+        let Some(list) = base_param(node, &base) else { continue };
+        let mut j = list.to_json();
+        let Some(mut a) = entry_of(&j, i, weight, t.ty) else { continue };
+        f(t, &mut a);
+        let Some(it) = j.get_mut("controller").and_then(|c| c.get_mut("List")).and_then(crate::param::list_items_json_mut).and_then(|items| items.get_mut(i)) else { continue };
+        if weight {
+            it["weight"] = a.to_json();
+        } else {
+            it["controller"] = a.controller_json();
+        }
+        let Some(new) = AnyParam::from_json(&j, list.ty()) else { continue };
+        let base = TrackPath { ty: list.ty(), ..base };
+        // Through a trait object, so the generic function does not instantiate itself without end.
+        let mut put = |_: &TrackPath, p: &mut AnyParam| *p = new.clone();
+        let put: &mut dyn FnMut(&TrackPath, &mut AnyParam) = &mut put;
+        edit_node(node, std::slice::from_ref(&base), put)?;
+    }
+    let tracks: Vec<TrackPath> = tracks.iter().filter(|t| split_entry(t).is_none()).cloned().collect();
+    let tracks = tracks.as_slice();
     let mut owners: Vec<TrackOwner> = tracks.iter().map(|t| t.owner).collect();
     owners.sort();
     owners.dedup();

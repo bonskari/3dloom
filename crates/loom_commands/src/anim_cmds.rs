@@ -574,13 +574,23 @@ pub fn node_change(before: &Node, after: &Node) -> Option<Change> {
 }
 
 /// Edits the chosen tracks of nodes `ids` as one undo entry.
-pub fn edit_nodes(state: &mut AppState, label: &str, ids: &[NodeId], choose: impl Fn(&TrackPath) -> bool, mut f: impl FnMut(&TrackPath, &mut AnyParam)) -> Result<Value, String> {
+pub fn edit_nodes(state: &mut AppState, label: &str, ids: &[NodeId], choose: impl Fn(&TrackPath) -> bool, f: impl FnMut(&TrackPath, &mut AnyParam)) -> Result<Value, String> {
+    edit_tracks(state, label, ids, tracks::node_tracks, choose, f)
+}
+
+/// `edit_nodes` over the List entries' tracks too (`tracks::node_tracks_deep`):
+/// for edits of chosen keys, which never pick a List and its entries both.
+pub fn edit_nodes_deep(state: &mut AppState, label: &str, ids: &[NodeId], choose: impl Fn(&TrackPath) -> bool, f: impl FnMut(&TrackPath, &mut AnyParam)) -> Result<Value, String> {
+    edit_tracks(state, label, ids, tracks::node_tracks_deep, choose, f)
+}
+
+fn edit_tracks(state: &mut AppState, label: &str, ids: &[NodeId], all: fn(&loom_scene::Node) -> Vec<TrackPath>, choose: impl Fn(&TrackPath) -> bool, mut f: impl FnMut(&TrackPath, &mut AnyParam)) -> Result<Value, String> {
     let mut changes = Vec::new();
     // Locked tracks (Track View > Locked) take no edits.
     let locked: Vec<tracks::TrackKey> = state.scene.track_data.flags.iter().filter(|(_, f)| f.locked).map(|(k, _)| k.clone()).collect();
     for id in ids {
         let Some(n) = state.scene.node(*id) else { continue };
-        let chosen: Vec<TrackPath> = tracks::node_tracks(n).into_iter().filter(|t| choose(t) && !locked.contains(&t.key())).collect();
+        let chosen: Vec<TrackPath> = all(n).into_iter().filter(|t| choose(t) && !locked.contains(&t.key())).collect();
         let mut after = n.clone();
         tracks::edit_node(&mut after, &chosen, &mut f)?;
         if let Some(c) = node_change(n, &after) {

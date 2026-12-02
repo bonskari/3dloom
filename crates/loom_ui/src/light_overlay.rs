@@ -40,12 +40,28 @@ fn view_light(s: &LightSample) -> Option<loom_render::ViewLight> {
 }
 
 /// Lighting of a shaded viewport: its scene lights while it illuminates
-/// with scene lights and some light is on, else the default lights (one
-/// from the viewer keeps the headlight shading).
+/// with scene lights and some light is on (with Auto Display Selected
+/// Lights, the selected ones), else the default lights (one from the viewer
+/// keeps the headlight shading).
 pub fn view_lighting(app: &LoomApp, vp: &loom_commands::Viewport, view: Mat4, shading: loom_render::ViewShading) -> loom_render::ViewShading {
-    let samples = if vp.scene_lights { loom_scene::light::scene_lights(&app.state.scene, |_| true) } else { Vec::new() };
+    let all = loom_scene::light::scene_lights(&app.state.scene, |_| true);
+    // Auto Display Selected Lights: a view with the default lights is lit by
+    // the selected lights while some are selected (the others stay in the
+    // list unlit, so per-light exclusions keep their places).
+    let selected = |s: &LightSample| app.state.selection.contains(&s.id);
+    let selected_only = !vp.scene_lights && vp.auto_selected_lights && all.iter().any(selected);
+    let samples = if vp.scene_lights || selected_only { all } else { Vec::new() };
     if !samples.is_empty() {
-        let mut lights: Vec<loom_render::ViewLight> = samples.iter().filter_map(view_light).collect();
+        let mut lights: Vec<loom_render::ViewLight> = samples
+            .iter()
+            .filter_map(|s| {
+                let mut l = view_light(s)?;
+                if selected_only && !selected(s) {
+                    l.color = Vec3::ZERO;
+                }
+                Some(l)
+            })
+            .collect();
         // Preferences > Attenuate Lights off: attenuated lights light as though unattenuated.
         if !app.state.prefs.attenuate_lights {
             for l in &mut lights {
@@ -53,7 +69,7 @@ pub fn view_lighting(app: &LoomApp, vp: &loom_commands::Viewport, view: Mat4, sh
                 l.far = None;
             }
         }
-        let ambient: Vec3 = samples.iter().filter(|s| s.emitter == Emitter::Ambient).map(|s| s.color).sum();
+        let ambient: Vec3 = samples.iter().filter(|s| s.emitter == Emitter::Ambient && (!selected_only || selected(s))).map(|s| s.color).sum();
         let mut shading = shading.with_lights(&lights, ambient.to_array());
         shading.flags |= loom_render::view_flags::SCENE_LIGHTS;
         return shading;

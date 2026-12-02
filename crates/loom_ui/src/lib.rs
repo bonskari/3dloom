@@ -1059,6 +1059,12 @@ impl LoomApp {
                 ..base
             });
             let mut shown = shown.unwrap_or_else(|| mesh.clone());
+            // Fast View Nth Faces: only every Nth face is drawn.
+            let nth = self.state.display.fast_view_nth as usize;
+            if self.state.display.fast_view && nth > 1 && shown.face_count() > 1 {
+                let gone: Vec<loom_mesh::FaceId> = (0..shown.face_count()).filter(|i| i % nth != 0).map(|i| loom_mesh::FaceId(i as u32)).collect();
+                let _ = loom_mesh::edit_ops::delete_faces_keep_vertices(std::sync::Arc::make_mut(&mut shown), &gone);
+            }
             if let Some(split) = splits.next().flatten() {
                 // World Z, or the object's own Z for Local.
                 loom_scene::material::apply_split(std::sync::Arc::make_mut(&mut shown), &split, glam::Vec3::Z, world.transform_vector3(glam::Vec3::Z));

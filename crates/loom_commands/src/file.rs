@@ -39,6 +39,8 @@ pub struct ViewportSave {
     pub scene_lights: bool,
     #[serde(default = "one")]
     pub default_lights: u32,
+    #[serde(default)]
+    pub auto_selected_lights: bool,
     pub background: Option<String>,
     pub background_locked: bool,
     #[serde(default)]
@@ -88,6 +90,7 @@ impl ViewportSave {
             fov_radians: v.fov_radians,
             scene_lights: v.scene_lights,
             default_lights: v.default_lights,
+            auto_selected_lights: v.auto_selected_lights,
             background: v.background.clone(),
             background_locked: v.background_locked,
             background_anchor: v.background_anchor.map(|(t, d)| (t.to_array(), d)),
@@ -117,6 +120,7 @@ impl ViewportSave {
         v.fov_radians = self.fov_radians;
         v.scene_lights = self.scene_lights;
         v.default_lights = self.default_lights;
+        v.auto_selected_lights = self.auto_selected_lights;
         v.background = self.background.clone();
         v.background_locked = self.background_locked;
         // A file from before the anchor: locked where its view is.
@@ -173,6 +177,9 @@ pub struct SceneSettings {
     pub scene_explorers: crate::explorer::Explorers,
     /// The Schematic Views (Graph Editors menu), open or closed.
     pub schematic_views: crate::schematic::Schematics,
+    /// Walkthrough Step Size and Rotation Sensitivity factors.
+    pub walk_step: f32,
+    pub walk_rotation: f32,
 }
 
 /// File > File Properties: the Summary fields, the Summary Info
@@ -262,6 +269,8 @@ impl SceneSettings {
             time_config: s.time_config,
             scene_explorers: s.explorers.clone(),
             schematic_views: s.schematics.clone(),
+            walk_step: s.walk.step,
+            walk_rotation: s.walk.rotation,
         }
     }
 
@@ -300,6 +309,9 @@ impl SceneSettings {
         s.time_config = self.time_config;
         s.explorers = self.scene_explorers.clone();
         s.schematics = self.schematic_views.clone();
+        let fine = |v: f32| v.is_finite() && v > 0.0;
+        s.walk.step = if fine(self.walk_step) { self.walk_step } else { 1.0 };
+        s.walk.rotation = if fine(self.walk_rotation) { self.walk_rotation } else { 1.0 };
         s.scene.set_time(s.current_frame as f32);
     }
 }

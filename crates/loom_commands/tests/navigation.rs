@@ -291,3 +291,23 @@ fn a_walk_in_a_camera_view_keys_the_camera_under_auto_key() {
     execute(&mut s, Command::UndoSceneOperation).unwrap();
     assert!((eye(&s, cam) - Vec3::new(0.0, -100.0, 0.0)).length() < 1e-3, "one undo step");
 }
+
+/// Walkthrough Step Size and Rotation Sensitivity are saved with the scene.
+#[test]
+fn walkthrough_step_size_and_rotation_sensitivity_save_with_the_scene() {
+    let mut s = AppState::new();
+    execute(&mut s, Command::WalkThroughIncreaseStepSize).unwrap();
+    execute(&mut s, Command::WalkThroughDecreaseRotationSensitivity).unwrap();
+    execute(&mut s, Command::WalkThroughLockHorizontalToggle).unwrap();
+    let json = serde_json::to_string(&SceneSettings::from_state(&s)).unwrap();
+    let mut t = AppState::new();
+    serde_json::from_str::<SceneSettings>(&json).unwrap().apply_to(&mut t);
+    assert!((t.walk.step - 1.25).abs() < 1e-6 && (t.walk.rotation - 0.8).abs() < 1e-6, "{:?}", t.walk);
+    assert!(!t.walk.lock_horizontal, "the locks are not part of the scene");
+    // An older file without them: the defaults.
+    let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    v.as_object_mut().unwrap().remove("walk_step");
+    v.as_object_mut().unwrap().remove("walk_rotation");
+    serde_json::from_value::<SceneSettings>(v).unwrap().apply_to(&mut t);
+    assert_eq!((t.walk.step, t.walk.rotation), (1.0, 1.0));
+}

@@ -102,6 +102,11 @@ pub struct DisplaySettings {
     pub hide_bones: bool,
     pub statistics: Statistics,
     pub display_selected_edged: bool,
+    /// Viewport Configuration > Rendering Method > Fast View Nth Faces: the
+    /// viewports draw only every Nth face (5: this build's default, the
+    /// reference gives none).
+    pub fast_view: bool,
+    pub fast_view_nth: u32,
     pub safe_frames: SafeFrames,
     /// Object Color dialog: new objects get a palette colour by turn; off,
     /// they get `current_color`.
@@ -125,6 +130,8 @@ impl Default for DisplaySettings {
             hide_bones: false,
             statistics: Statistics::default(),
             display_selected_edged: false,
+            fast_view: false,
+            fast_view_nth: 5,
             safe_frames: SafeFrames::default(),
             assign_random_colors: true,
             current_color: loom_scene::OBJECT_COLORS[0],
@@ -153,6 +160,7 @@ pub fn handles(c: &C) -> bool {
             | C::HideBoneObjectsToggle
             | C::SetStatistics { .. }
             | C::DisplaySelectedEdgedFacesToggle
+            | C::SetFastView { .. }
             | C::SetSafeFrames { .. }
             | C::ObjectColorDialog
             | C::SetObjectColor { .. }
@@ -211,6 +219,15 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
         C::DisplaySelectedEdgedFacesToggle => {
             d.display_selected_edged = !d.display_selected_edged;
             Ok(json!({ "display_selected_edged": d.display_selected_edged }))
+        }
+        C::SetFastView { on, nth } => {
+            if let Some(on) = on {
+                d.fast_view = on;
+            }
+            if let Some(n) = nth {
+                d.fast_view_nth = n.max(1);
+            }
+            Ok(json!({ "fast_view": d.fast_view, "nth": d.fast_view_nth }))
         }
         C::SetSafeFrames { live_area, action_safe, title_safe, user_safe, grid, action, title, user, grid_4x3, lock, region, default_settings } => {
             if default_settings == Some(true) {

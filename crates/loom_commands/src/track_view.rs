@@ -371,13 +371,15 @@ fn object_of(item: &str) -> Option<NodeId> {
     (!item.contains(':')).then(|| item.parse::<u64>().ok().map(NodeId)).flatten()
 }
 
+/// A key's track by name or pointer, a List entry's track too.
 fn resolve(state: &AppState, k: &KeyArg) -> Result<KeyRef, String> {
-    let t = crate::controllers::find_track(state, NodeId(k.id), &k.track)?;
+    let n = state.scene.node(NodeId(k.id)).ok_or_else(|| format!("no node {}", k.id))?;
+    let t = tracks::node_tracks_deep(n).into_iter().find(|t| t.name.eq_ignore_ascii_case(&k.track) || t.pointer == k.track).ok_or_else(|| format!("node {} has no track \"{}\"", k.id, k.track))?;
     Ok(KeyRef { track: t.key(), comp: k.comp, time: k.time })
 }
 
 fn path_of(state: &AppState, key: &TrackKey) -> Option<TrackPath> {
-    tracks::list_tracks(&state.scene, key.node).into_iter().find(|t| t.key() == *key)
+    tracks::node_tracks_deep(state.scene.node(key.node)?).into_iter().find(|t| t.key() == *key)
 }
 
 const SAME: f32 = 1e-3;
@@ -394,7 +396,7 @@ fn edit_selected(state: &mut AppState, label: &str, mut f: impl FnMut(&mut Float
     nodes.sort();
     nodes.dedup();
     let paths: Vec<TrackPath> = by_track.keys().filter_map(|k| path_of(state, k)).collect();
-    let r = edit_nodes(state, label, &nodes, |t| paths.contains(t), |t, p| {
+    let r = crate::anim_cmds::edit_nodes_deep(state, label, &nodes, |t| paths.contains(t), |t, p| {
         let Some(comps) = by_track.get(&t.key()) else { return };
         let Some(k) = p.ensure_keys() else { return };
         for (comp, times) in comps {

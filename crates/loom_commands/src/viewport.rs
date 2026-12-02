@@ -126,6 +126,9 @@ pub struct Viewport {
     pub scene_lights: bool,
     /// Default Lights: 1 light (from the viewer) or 2 (key and fill).
     pub default_lights: u32,
+    /// Lighting and Shadows > Auto Display Selected Lights: with the default
+    /// lights, selected lights light the shaded view (default off as the reference says).
+    pub auto_selected_lights: bool,
     /// Lighting and Shadows > Shadows: scene lights cast shadows in the shaded view.
     pub shadows: bool,
     /// Soft shadows (filtered edges); off: hard.
@@ -222,6 +225,7 @@ impl Viewport {
             fov_radians: 45f32.to_radians(),
             fit_half_tan: 0.0,
             scene_lights: true,
+            auto_selected_lights: false,
             shadows: false,
             soft_shadows: true,
             shadow_intensity: 1.0,

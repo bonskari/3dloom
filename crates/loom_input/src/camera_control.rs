@@ -168,6 +168,10 @@ pub struct ViewportNavigator {
     /// A roll drag that started outside the trackball (orbits while the cursor is back inside).
     roll_outside: bool,
     walk_lock_vertical: bool,
+    walk_lock_horizontal: bool,
+    walk_invert_vertical: bool,
+    /// Walkthrough rotation sensitivity (a factor on the drag's turn).
+    walk_rotation: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,6 +211,14 @@ impl ViewportNavigator {
     /// Walkthrough Lock Vertical Rotation: walk drags turn the view horizontally only.
     pub fn set_walk_lock_vertical(&mut self, on: bool) {
         self.walk_lock_vertical = on;
+    }
+
+    /// Walkthrough drags: Lock Horizontal Rotation (tilt only), Invert
+    /// Vertical Rotation and the rotation sensitivity factor.
+    pub fn set_walk_rotation(&mut self, lock_horizontal: bool, invert_vertical: bool, sensitivity: f32) {
+        self.walk_lock_horizontal = lock_horizontal;
+        self.walk_invert_vertical = invert_vertical;
+        self.walk_rotation = sensitivity;
     }
 
     /// Angle Snap for orbiting: the step in radians, or None.
@@ -335,8 +347,22 @@ impl ViewportNavigator {
                                 cam.orbit(snap(self.orbit_acc.x), snap(self.orbit_acc.y));
                             }
                             None => {
-                                let dy = if eye.is_some() && self.walk_lock_vertical { 0.0 } else { delta.y };
-                                cam.orbit(delta.x * self.orbit_speed, dy * self.orbit_speed)
+                                let (mut dx, mut dy) = (delta.x, delta.y);
+                                if eye.is_some() {
+                                    if self.walk_lock_vertical {
+                                        dy = 0.0;
+                                    }
+                                    if self.walk_lock_horizontal {
+                                        dx = 0.0;
+                                    }
+                                    if self.walk_invert_vertical {
+                                        dy = -dy;
+                                    }
+                                    let k = if self.walk_rotation > 0.0 { self.walk_rotation } else { 1.0 };
+                                    dx *= k;
+                                    dy *= k;
+                                }
+                                cam.orbit(dx * self.orbit_speed, dy * self.orbit_speed)
                             }
                         }
                         if let Some(eye) = eye {

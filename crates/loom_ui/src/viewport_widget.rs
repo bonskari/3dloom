@@ -1672,6 +1672,8 @@ fn nav_event(app: &mut LoomApp, index: usize, rect: egui::Rect, ev: InputEvent) 
         app.camera_controller.set_roll_snap(app.state.angle_snap_on.then(|| app.state.snaps.angle_deg.to_radians()));
         app.nav_angle = None;
         app.camera_controller.set_walk_lock_vertical(app.state.walk.lock_vertical);
+        let w = app.state.walk;
+        app.camera_controller.set_walk_rotation(w.lock_horizontal, w.invert_vertical, w.rotation);
     }
     let camera = match app.state.viewports[index].kind {
         loom_commands::ViewKind::Camera(id) => Some(id),

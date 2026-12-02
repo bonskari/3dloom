@@ -750,7 +750,8 @@ fn one_u32() -> u32 {
     1
 }
 
-/// Walkthrough navigation: the key step's size and speed, and the vertical rotation lock.
+/// Walkthrough navigation: the key step's size and speed, the rotation
+/// sensitivity, and the rotation locks and inversion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WalkThrough {
     /// Step size factor ([ / ] change it, Alt+[ resets it to 1).
@@ -759,11 +760,17 @@ pub struct WalkThrough {
     pub speed: i8,
     /// Lock Vertical Rotation (Space): drags turn the view horizontally only.
     pub lock_vertical: bool,
+    /// Rotation sensitivity factor of a drag (Increase / Decrease Rotation Sensitivity).
+    pub rotation: f32,
+    /// Lock Horizontal Rotation: drags tilt the view vertically only.
+    pub lock_horizontal: bool,
+    /// Invert Vertical Rotation: the view tilts the way the mouse drags.
+    pub invert_vertical: bool,
 }
 
 impl Default for WalkThrough {
     fn default() -> Self {
-        Self { step: 1.0, speed: 0, lock_vertical: false }
+        Self { step: 1.0, speed: 0, lock_vertical: false, rotation: 1.0, lock_horizontal: false, invert_vertical: false }
     }
 }
 

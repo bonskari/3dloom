@@ -367,6 +367,18 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             state.walk.lock_vertical = !state.walk.lock_vertical;
             Ok(json!({ "lock_vertical": state.walk.lock_vertical }))
         }
+        C::WalkThroughLockHorizontalToggle => {
+            state.walk.lock_horizontal = !state.walk.lock_horizontal;
+            Ok(json!({ "lock_horizontal": state.walk.lock_horizontal }))
+        }
+        C::WalkThroughInvertVerticalToggle => {
+            state.walk.invert_vertical = !state.walk.invert_vertical;
+            Ok(json!({ "invert_vertical": state.walk.invert_vertical }))
+        }
+        C::WalkThroughIncreaseRotationSensitivity | C::WalkThroughDecreaseRotationSensitivity => {
+            state.walk.rotation = if matches!(cmd, C::WalkThroughIncreaseRotationSensitivity) { (state.walk.rotation * 1.25).min(100.0) } else { (state.walk.rotation / 1.25).max(0.01) };
+            Ok(json!({ "rotation": state.walk.rotation }))
+        }
         C::WalkThroughLevel => {
             state.record_view_as("Walk Through");
             let cam = &mut state.active_mut().camera;

@@ -106,12 +106,15 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             }
             Ok(json!({ "general": d.general.label(), "active": d.active.label(), "maintain_fps": d.maintain_fps }))
         }
-        C::SetViewportLighting { apply_to: to, scene_lights, default_lights, hardware } => {
+        C::SetViewportLighting { apply_to: to, scene_lights, default_lights, hardware, auto_selected } => {
             let views = apply_to(state, to.as_deref())?;
             for i in &views {
                 let vp = &mut state.viewports[*i];
                 if let Some(s) = scene_lights {
                     vp.scene_lights = s;
+                }
+                if let Some(a) = auto_selected {
+                    vp.auto_selected_lights = a;
                 }
                 if let Some(n) = default_lights {
                     vp.default_lights = n.clamp(1, 2);
