@@ -606,7 +606,7 @@ pub fn list(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
     egui::Window::new(format!("List Controller : {title}")).id(egui::Id::new("List Controller")).open(open).resizable(false).show(ctx, |ui| {
         egui::Grid::new("list_ctl_entries").num_columns(3).striped(true).show(ui, |ui| {
             for (i, (name, weight, _)) in entries.iter().enumerate() {
-                ui.label(if i == active { "→" } else { "" });
+                ui.label(if i == active { ">" } else { "" });
                 if ui.selectable_label(sel == i, name).clicked() {
                     sel = i;
                 }
