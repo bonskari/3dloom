@@ -73,8 +73,18 @@ fn follow_bank_keys_rotation_along_the_motion() {
     let rot_at = |s: &AppState, t: f32| s.scene.node(node).unwrap().transform.rotation.get_at(t);
     let keys = |s: &AppState| s.scene.node(node).unwrap().transform.rotation.keys().map(|k| k.tracks[2].keys.iter().map(|k| k.time).collect::<Vec<_>>()).unwrap_or_default();
     assert_eq!(keys(&s), vec![2.0, 10.0, 18.0]);
-    assert!(rot_at(&s, 2.0).z.abs() < 15.0, "heading about +X: {:?}", rot_at(&s, 2.0));
-    assert!((rot_at(&s, 18.0).z - 90.0).abs() < 15.0, "heading about +Y: {:?}", rot_at(&s, 18.0));
+    // The heading is the trajectory's own (the position keys' curve, so not
+    // exactly +X / +Y near the corner): within a degree of it at each key.
+    let heading = |s: &AppState, t: f32| {
+        let p = |t: f32| s.scene.at_time(t, || s.scene.world_matrix(node).w_axis.truncate());
+        let d = p(t + 0.5) - p(t - 0.5);
+        d.y.atan2(d.x).to_degrees()
+    };
+    for t in [2.0, 10.0, 18.0] {
+        let (got, want) = (rot_at(&s, t).z, heading(&s, t));
+        assert!((got - want).abs() < 1.0, "frame {t}: heading {got} along the motion {want}");
+    }
+    assert!(rot_at(&s, 2.0).z.abs() < 30.0 && (rot_at(&s, 18.0).z - 90.0).abs() < 30.0, "mostly +X, then +Y: {:?} {:?}", rot_at(&s, 2.0), rot_at(&s, 18.0));
     // Again with more samples: the old keys in the range are replaced.
     ok(&mut s, "Follow Bank", json!({ "bank": false, "bank_amount": 0.5, "smoothness": 0.5, "allow_upside_down": false, "start": 2, "end": 18, "samples": 5 }));
     assert_eq!(keys(&s), vec![2.0, 6.0, 10.0, 14.0, 18.0]);

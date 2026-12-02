@@ -23,7 +23,7 @@ fn file_io_folders_and_bitmap_folders_are_set_saved_and_searched() {
     assert_eq!(s.dialog, Some(Dialog::ConfigurePaths));
     execute(&mut s, Command::SetUserPath { name: "Scenes".into(), path: scenes.to_string_lossy().into() }).unwrap();
     assert_eq!(s.paths.dir("Scenes"), Some(scenes.as_path()));
-    assert!(execute(&mut s, Command::SetUserPath { name: "Sounds".into(), path: scenes.to_string_lossy().into() }).is_err(), "no such entry");
+    assert!(execute(&mut s, Command::SetUserPath { name: "Downloads".into(), path: scenes.to_string_lossy().into() }).is_err(), "no such entry");
     assert!(execute(&mut s, Command::SetUserPath { name: "Import".into(), path: d.join("missing").to_string_lossy().into() }).is_err(), "not a folder");
     execute(&mut s, Command::SetBitmapPaths { paths: vec![maps.to_string_lossy().into()] }).unwrap();
     // A map moved from where the scene says: found by name in an External Files folder.

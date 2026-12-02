@@ -30,7 +30,16 @@ fn lens_ring_size_curve_dialog_adds_a_point() {
     let win = window_rect(&h, egui::Id::new(ENV_TITLE));
     click_text(&mut h, "Ring Element", win, 0.0);
     h.frames(12);
+    // The Ring rollout runs past the window's foot: scroll down to it.
     let win = window_rect(&h, egui::Id::new(ENV_TITLE));
+    for _ in 0..20 {
+        if h.text_rect("Size Curve", win).is_some() {
+            break;
+        }
+        let m = h.mods;
+        h.run(vec![egui::Event::PointerMoved(win.center()), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -120.0), modifiers: m }]);
+        h.frames(20);
+    }
     click_text(&mut h, "Size Curve", win, 0.0);
     h.frames(4);
     let cw = window_rect(&h, egui::Id::new("lens_curve_window"));
