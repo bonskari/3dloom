@@ -361,6 +361,9 @@ fn rollouts(ui: &mut egui::Ui, app: &mut LoomApp, f: &mut Form) {
             let keyed = collector::keyed_at(n, &prm.param, frame);
             let animated = collector::key_track(n, &prm.param).and_then(|(t, _)| loom_scene::tracks::read_node(n, &t)).is_some_and(|a| a.is_animated());
             let tip = format!("{} ({})", prm.param, n.name);
+            // A custom attribute's own Parameter Name (Set Parameter Notes) shows until the collector gives one.
+            let attr_name = n.custom_attributes.iter().find(|a| a.name.eq_ignore_ascii_case(&prm.param)).map(|a| a.display_name.clone()).unwrap_or_default();
+            let label = if prm.display_name.is_empty() && !attr_name.is_empty() { attr_name } else { prm.shown_name().to_owned() };
             let value = collector::value(&app.state.scene, prm).unwrap_or(0.0);
             ui.horizontal(|ui| {
                 // Select Parameter: a small check button (right-click: its Notes).
@@ -371,7 +374,7 @@ fn rollouts(ui: &mut egui::Ui, app: &mut LoomApp, f: &mut Form) {
                 if sel.secondary_clicked() {
                     f.notes = Some(Notes { one: Some((ri as u32, pi as u32)), param: prm.param.clone(), name: prm.display_name.clone(), url: prm.url.clone(), notes: prm.notes.clone() });
                 }
-                ui.add_sized(egui::vec2(130.0, 18.0), egui::Label::new(prm.shown_name()).truncate()).on_hover_text(&tip);
+                ui.add_sized(egui::vec2(130.0, 18.0), egui::Label::new(label).truncate()).on_hover_text(&tip);
                 let rel = app.state.collector_relative && kind != "boolean";
                 let shown = if rel { f.rel.filter(|(k, _)| *k == (ri, pi)).map(|(_, v)| v).unwrap_or(0.0) } else { value };
                 let mut out = None;
