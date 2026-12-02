@@ -328,3 +328,20 @@ fn track_bar_key_menus_list_list_entry_keys() {
     let first: loom_scene::param::KeyedTracks = serde_json::from_value(list_body(&h, id, "Position")["items"][0]["controller"]["Keys"].clone()).unwrap();
     assert!(first.tracks[0].key_at(10.0).is_some(), "the first entry keeps its key");
 }
+
+/// Walk Through sits in the Pan View flyout of the viewport navigation
+/// controls: holding Pan View opens it, releasing over Walk Through picks it.
+#[test]
+fn walk_through_is_in_the_pan_view_flyout() {
+    let mut h = Harness::new();
+    let pan = h.find(Role::Button, "Pan View");
+    let p = pan.center();
+    h.run(vec![egui::Event::PointerMoved(p)]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+    h.frames(15);
+    let entry = h.find_all(Role::Button, "Walk Through").into_iter().find(|r| r.center().y < pan.min.y).expect("the flyout opened above Pan View");
+    h.run(vec![egui::Event::PointerMoved(entry.center())]);
+    h.run(vec![egui::Event::PointerButton { pos: entry.center(), button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+    h.frames(2);
+    assert_eq!(h.app.state.nav_mode, loom_input::NavMode::WalkThrough);
+}
