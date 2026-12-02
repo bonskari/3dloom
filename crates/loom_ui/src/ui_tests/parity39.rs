@@ -261,7 +261,8 @@ fn configure_modifier_sets_saves_and_deletes_named_sets() {
     h.mods = egui::Modifiers::NONE;
     h.run(vec![egui::Event::Text("Smoothing".into())]);
     h.frames(1);
-    h.click(h.find(Role::Button, "Save").center());
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Configure Modifier Sets"))).expect("the dialog");
+    h.click(h.text_rect("Save", win).expect("Save").center());
     h.frames(2);
     assert_eq!(h.app.state.saved_modifier_sets, vec![("Smoothing".to_owned(), vec!["TurboSmooth".to_owned(), "MeshSmooth".into(), "HSDS".into(), "Tessellate".into()])]);
     assert_eq!(h.app.settings().modifier_sets, h.app.state.saved_modifier_sets, "kept in the settings file");
@@ -279,7 +280,8 @@ fn configure_modifier_sets_saves_and_deletes_named_sets() {
     // Delete, back in the dialog with the name still in the field.
     h.cmd(Command::ConfigureModifierSetsDialog);
     h.frames(2);
-    h.click(h.find(Role::Button, "Delete").center());
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Configure Modifier Sets"))).expect("the dialog");
+    h.click(h.text_rect("Delete", win).expect("Delete").center());
     h.frames(2);
     assert!(h.app.state.saved_modifier_sets.is_empty());
 }
