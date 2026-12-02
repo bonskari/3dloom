@@ -654,6 +654,28 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             state.modifier_set = names.into_iter().filter(|n| Modifier::by_name(n).is_some()).collect();
             Ok(json!({ "set": state.modifier_set }))
         }
+        // Configure Modifier Sets > Sets: Save keeps the current buttons
+        // under a name (replacing a set of that name), Delete drops one.
+        C::SaveModifierSet { name } => {
+            let name = name.trim().to_owned();
+            if name.is_empty() {
+                return Err("type the set's name in the Sets field".into());
+            }
+            let set = state.modifier_set.clone();
+            match state.saved_modifier_sets.iter_mut().find(|(n, _)| *n == name) {
+                Some(s) => s.1 = set,
+                None => state.saved_modifier_sets.push((name.clone(), set)),
+            }
+            Ok(json!({ "saved": name }))
+        }
+        C::DeleteModifierSet { name } => {
+            let before = state.saved_modifier_sets.len();
+            state.saved_modifier_sets.retain(|(n, _)| *n != name);
+            if state.saved_modifier_sets.len() == before {
+                return Err(format!("no saved modifier set \"{name}\""));
+            }
+            Ok(json!({ "deleted": name }))
+        }
         C::ConfigureModifierSetsDialog => {
             let d = crate::viewport::Dialog::ConfigureModifierSets;
             state.dialog = if state.dialog == Some(d) { None } else { Some(d) };

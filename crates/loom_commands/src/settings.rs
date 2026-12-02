@@ -107,6 +107,8 @@ pub struct Settings {
     pub snaps: crate::snap::SnapSettings,
     pub home_grid: crate::snap::HomeGrid,
     pub user_grids: crate::snap::UserGrids,
+    /// Configure Modifier Sets: the sets saved by name.
+    pub modifier_sets: Vec<(String, Vec<String>)>,
 }
 
 impl Default for Settings {
@@ -135,6 +137,7 @@ impl Settings {
             snaps: crate::snap::SnapSettings { override_target: None, last_override: None, hit_index: 0, ..state.snaps.clone() },
             home_grid: state.home_grid,
             user_grids: state.user_grids,
+            modifier_sets: state.saved_modifier_sets.clone(),
         }
     }
 
@@ -167,6 +170,7 @@ impl Settings {
         state.snaps = self.snaps.clone();
         state.home_grid = self.home_grid;
         state.user_grids = self.user_grids;
+        state.saved_modifier_sets = self.modifier_sets.clone();
     }
 
     pub fn to_json(&self) -> String {

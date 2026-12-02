@@ -350,7 +350,38 @@ fn configure_modifier_sets(ctx: &egui::Context, app: &mut LoomApp, open: &mut bo
     let mut total = set.len().clamp(1, 32) as u32;
     let mut changed = false;
     let mut close = false;
+    let name_id = egui::Id::new("cfg_mod_sets_name");
+    let mut set_name: String = ctx.data(|d| d.get_temp(name_id)).unwrap_or_default();
     egui::Window::new("Configure Modifier Sets").open(open).collapsible(false).resizable(true).show(ctx, |ui| {
+        // Sets: the name field with the sets to choose from, Save and Delete.
+        ui.horizontal(|ui| {
+            ui.label("Sets:");
+            ui.add(egui::TextEdit::singleline(&mut set_name).desired_width(140.0));
+            egui::ComboBox::from_id_salt("cfg_mod_sets_list").selected_text("").width(20.0).show_ui(ui, |ui| {
+                let builtin = crate::command_panel::modify::MODIFIER_SETS.iter().map(|(n, m)| ((*n).to_owned(), m.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()));
+                for (n, names) in builtin.chain(app.state.saved_modifier_sets.clone()) {
+                    if ui.selectable_label(set_name == n, &n).clicked() {
+                        set_name = n;
+                        set = names;
+                        changed = true;
+                    }
+                }
+            });
+            if ui.add_enabled(!set_name.trim().is_empty(), egui::Button::new("Save")).clicked() {
+                if changed {
+                    let _ = app.dispatch(Command::ConfigureModifierSets { names: set.clone() });
+                    changed = false;
+                }
+                if let Err(e) = app.dispatch(Command::SaveModifierSet { name: set_name.clone() }) {
+                    app.state.status_prompt = e;
+                }
+            }
+            let saved = app.state.saved_modifier_sets.iter().any(|(n, _)| *n == set_name);
+            if ui.add_enabled(saved, egui::Button::new("Delete")).clicked() {
+                let _ = app.dispatch(Command::DeleteModifierSet { name: set_name.clone() });
+            }
+        });
+        ui.separator();
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label("Modifiers:");
@@ -397,7 +428,10 @@ fn configure_modifier_sets(ctx: &egui::Context, app: &mut LoomApp, open: &mut bo
             }
         });
     });
-    ctx.data_mut(|d| d.insert_temp(slot_id, active_slot));
+    ctx.data_mut(|d| {
+        d.insert_temp(slot_id, active_slot);
+        d.insert_temp(name_id, set_name);
+    });
     if changed {
         let _ = app.dispatch(Command::ConfigureModifierSets { names: set });
     }

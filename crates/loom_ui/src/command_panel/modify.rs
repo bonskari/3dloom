@@ -18,7 +18,7 @@ struct StackDrag(u64, usize);
 type StackRow = (String, bool, bool, bool, Option<(loom_scene::NodeId, usize)>, &'static [&'static str], u32);
 
 /// The named modifier sets (Configure Modifier Sets menu, Show All Sets in List).
-const MODIFIER_SETS: [(&str, &[&str]); 6] = [
+pub(crate) const MODIFIER_SETS: [(&str, &[&str]); 6] = [
     ("Mesh Editing", &["Edit Poly", "Edit Mesh", "Cap Holes", "Normal", "Optimize", "Smooth", "STL Check", "Symmetry", "Tessellate", "VertexPaint"]),
     ("Animation Modifiers", &["Morpher", "Skin", "Flex", "Melt", "Linked XForm", "PatchDeform", "PathDeform", "Point Cache", "Spline IK Control", "SurfDeform"]),
     ("UV Coordinates", &["UVW Map", "Unwrap UVW", "MapScaler", "Projection", "UVW Mapping Add", "UVW Mapping Clear", "UVW XForm", "Camera Map"]),
@@ -532,6 +532,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
             for (set_name, names) in MODIFIER_SETS {
                 if ui.button(set_name).clicked() {
                     let _ = app.dispatch(Command::ConfigureModifierSets { names: names.iter().map(|s| (*s).to_owned()).collect() });
+                    ui.close_menu();
+                }
+            }
+            // The sets saved in Configure Modifier Sets.
+            for (set_name, names) in app.state.saved_modifier_sets.clone() {
+                if ui.button(&set_name).clicked() {
+                    let _ = app.dispatch(Command::ConfigureModifierSets { names });
                     ui.close_menu();
                 }
             }

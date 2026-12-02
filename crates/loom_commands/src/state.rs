@@ -2099,6 +2099,8 @@ pub struct AppState {
     pub pin_stack: bool,
     pub show_modifier_set: bool,
     pub modifier_set: Vec<String>,
+    /// Configure Modifier Sets > Save: the sets saved by name (kept in the settings file).
+    pub saved_modifier_sets: Vec<(String, Vec<String>)>,
     /// Modifier clipboard for Cut / Copy / Paste / Paste Instanced in the stack.
     pub modifier_clipboard: Option<(NodeId, usize, loom_scene::ModifierSlot)>,
     /// Channel Info clipboard for Copy / Paste map channels.
@@ -2640,6 +2642,7 @@ impl AppState {
             pin_stack: false,
             show_modifier_set: false,
             modifier_set: vec!["XForm".into(), "Normal".into(), "Smooth".into(), "Poly Select".into()],
+            saved_modifier_sets: Vec::new(),
             modifier_clipboard: None,
             channel_clipboard: None,
             focus_modify: false,

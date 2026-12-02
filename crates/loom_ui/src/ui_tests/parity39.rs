@@ -232,3 +232,54 @@ fn list_controller_dialog_set_active_cut_paste_and_rename() {
     h.frames(2);
     assert_eq!(names(&h)[0], "Bezier Position2");
 }
+
+/// Configure Modifier Sets > Sets: a set chosen from the list fills the
+/// buttons; a typed name with Save keeps it (it shows in the Configure
+/// Modifier Sets menu and in the settings), Delete drops it.
+#[test]
+fn configure_modifier_sets_saves_and_deletes_named_sets() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1400.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    h.app.panel_tab = crate::Tab::Modify;
+    h.frames(2);
+    h.cmd(Command::ConfigureModifierSetsDialog);
+    h.frames(2);
+    // Choose Subdivision Surfaces from the Sets list.
+    let sets = h.find(Role::Label, "Sets:");
+    let combo = h.widgets.iter().filter(|w| w.0 == Role::ComboBox && (w.2.center().y - sets.center().y).abs() < sets.height()).map(|w| w.2).next().expect("the Sets list");
+    h.click(combo.center());
+    h.frames(1);
+    h.click(h.find(Role::Button, "Subdivision Surfaces").center());
+    h.frames(2);
+    assert_eq!(h.app.state.modifier_set, ["TurboSmooth", "MeshSmooth", "HSDS", "Tessellate"]);
+    // Rename it in the field and Save.
+    let field = h.widgets.iter().filter(|w| w.0 == Role::TextInput && w.2.min.x > sets.max.x - 1.0 && (w.2.center().y - sets.center().y).abs() < sets.height()).map(|w| w.2).next().expect("the Sets field");
+    h.click(field.center());
+    h.mods = egui::Modifiers::CTRL;
+    h.key(egui::Key::A);
+    h.mods = egui::Modifiers::NONE;
+    h.run(vec![egui::Event::Text("Smoothing".into())]);
+    h.frames(1);
+    h.click(h.find(Role::Button, "Save").center());
+    h.frames(2);
+    assert_eq!(h.app.state.saved_modifier_sets, vec![("Smoothing".to_owned(), vec!["TurboSmooth".to_owned(), "MeshSmooth".into(), "HSDS".into(), "Tessellate".into()])]);
+    assert_eq!(h.app.settings().modifier_sets, h.app.state.saved_modifier_sets, "kept in the settings file");
+    // The Configure Modifier Sets menu offers it.
+    h.cmd(Command::ConfigureModifierSetsDialog);
+    h.cmd(Command::ConfigureModifierSets { names: vec!["Bend".into()] });
+    let cfg = h.find(Role::Button, "Configure Modifier Sets").center();
+    h.run(vec![egui::Event::PointerMoved(cfg)]);
+    h.run(vec![egui::Event::PointerButton { pos: cfg, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+    h.run(vec![egui::Event::PointerButton { pos: cfg, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+    h.frames(1);
+    h.click(h.find(Role::Button, "Smoothing").center());
+    h.frames(2);
+    assert_eq!(h.app.state.modifier_set, ["TurboSmooth", "MeshSmooth", "HSDS", "Tessellate"], "the saved set from the menu");
+    // Delete, back in the dialog with the name still in the field.
+    h.cmd(Command::ConfigureModifierSetsDialog);
+    h.frames(2);
+    h.click(h.find(Role::Button, "Delete").center());
+    h.frames(2);
+    assert!(h.app.state.saved_modifier_sets.is_empty());
+}
