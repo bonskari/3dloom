@@ -6,7 +6,7 @@
 
 use crate::environment::{Blur, ImageEffect, Ring, Secondary, Star};
 use image::RgbaImage;
-use loom_scene::environment::BlurType;
+use loom_scene::environment::{BlurType, LensCurves};
 
 /// Applies `effects` to `img` in order; returns the File Output errors.
 pub fn apply(img: &mut RgbaImage, effects: &[ImageEffect]) -> Vec<String> {
@@ -257,6 +257,40 @@ fn bright_centres(img: &RgbaImage, threshold: f32) -> Vec<([f32; 2], [f32; 3])> 
     out
 }
 
+/// A lens element's colour `t` of the way from its centre to its edge and
+/// at angle fraction `a` (0–1 counter-clockwise from the right): the Radial
+/// Color weighted by the Radial Falloff curve, mixed by Mix with the
+/// Circular Color weighted across each quadrant by the Circular Falloff curve.
+fn lens_color(inner: [f32; 3], outer: [f32; 3], c: &LensCurves, t: f32, a: f32) -> [f32; 3] {
+    let w = LensCurves::at(&c.radial_falloff, t.clamp(0.0, 1.0));
+    let radial = [0, 1, 2].map(|j| inner[j] * w + outer[j] * (1.0 - w));
+    let mix = (c.mix / 100.0).clamp(0.0, 1.0);
+    if mix <= 0.0 {
+        return radial;
+    }
+    let q = a.rem_euclid(1.0) * 4.0;
+    let k = (q.floor() as usize).min(3);
+    let w = LensCurves::at(&c.circular_falloff, q - k as f32);
+    let (c0, c1) = (c.circular[k], c.circular[(k + 1) % 4]);
+    [0, 1, 2].map(|j| radial[j] * (1.0 - mix) + (c0[j] * w + c1[j] * (1.0 - w)) * mix)
+}
+
+/// The angle fraction (0–1 counter-clockwise from the right) of image
+/// offset (dx, dy); image y runs down.
+fn angle_fraction(dx: f32, dy: f32) -> f32 {
+    ((-dy).atan2(dx) / std::f32::consts::TAU).rem_euclid(1.0)
+}
+
+/// Radial Size at angle fraction `a` (never below 0).
+fn radial_size(c: &LensCurves, a: f32) -> f32 {
+    LensCurves::at(&c.radial_size, a.rem_euclid(1.0)).max(0.0)
+}
+
+/// The largest Radial Size anywhere round the element.
+fn radial_size_max(c: &LensCurves) -> f32 {
+    c.radial_size.iter().map(|p| p[1]).fold(if c.radial_size.is_empty() { 1.0 } else { 0.0 }, f32::max)
+}
+
 /// Lens Effects Star / Streak (Image Centers): `qty` spokes from the centre
 /// of each bright area, `size` % of the image diagonal long and `width` % of
 /// it wide at the base, narrowing to `taper` % at the tip; `sharp` (0-10)
@@ -275,16 +309,19 @@ fn star(img: &mut RgbaImage, s: &Star) {
     let mix = (s.use_source_color / 100.0).clamp(0.0, 1.0);
     // Ray: angles and lengths from a fixed hash, so a frame renders the same each time.
     let hash = |i: u32, salt: u32| ((i.wrapping_add(s.seed.wrapping_sub(1357)).wrapping_mul(2_654_435_761) ^ salt.wrapping_mul(40_503)).wrapping_mul(2_246_822_519) >> 8) as f32 / (1u32 << 24) as f32;
+    // Each spoke's direction and length (its Radial Size at its angle).
     let dirs: Vec<([f32; 2], f32)> = (0..s.qty)
         .map(|i| {
             let (step, reach) = if s.scatter { (hash(i, 1) * 360.0, 0.3 + 0.7 * hash(i, 2)) } else { (i as f32 * 360.0 / s.qty as f32, 1.0) };
-            let a = (s.angle + step).to_radians();
-            ([a.cos(), -a.sin()], reach)
+            let deg = s.angle + step;
+            let a = deg.to_radians();
+            ([a.cos(), -a.sin()], reach * radial_size(&s.curves, deg / 360.0))
         })
         .collect();
+    let longest = dirs.iter().map(|d| d.1).fold(0.0f32, f32::max);
     let mut add = vec![[0.0f32; 3]; w * h];
     for (c, src) in bright_centres(img, s.bright / 255.0) {
-        let reach = len + base * (1.0 + s.taper.max(0.0) / 100.0) * 2.0 * soft;
+        let reach = len * longest + base * (1.0 + s.taper.max(0.0) / 100.0) * 2.0 * soft;
         let (x0, x1) = (((c[0] - reach).floor().max(0.0)) as usize, ((c[0] + reach).ceil().min(w as f32 - 1.0)) as usize);
         let (y0, y1) = (((c[1] - reach).floor().max(0.0)) as usize, ((c[1] + reach).ceil().min(h as f32 - 1.0)) as usize);
         for y in y0..=y1 {
@@ -294,6 +331,9 @@ fn star(img: &mut RgbaImage, s: &Star) {
                 let mut t_best = 0.0;
                 for (dir, reach) in &dirs {
                     let len = len * reach;
+                    if len <= 1e-6 {
+                        continue;
+                    }
                     let along = d[0] * dir[0] + d[1] * dir[1];
                     if along < 0.0 || along > len {
                         continue;
@@ -311,9 +351,9 @@ fn star(img: &mut RgbaImage, s: &Star) {
                     continue;
                 }
                 let i = y * w + x;
+                let col = lens_color(s.inner, s.outer, &s.curves, t_best, angle_fraction(d[0], d[1]));
                 for j in 0..3 {
-                    let radial = s.inner[j] * (1.0 - t_best) + s.outer[j] * t_best;
-                    add[i][j] += (radial * (1.0 - mix) + src[j] * mix) * best * k;
+                    add[i][j] += (col[j] * (1.0 - mix) + src[j] * mix) * best * k;
                 }
             }
         }
@@ -342,21 +382,23 @@ fn ring(img: &mut RgbaImage, r: &Ring) {
     for (c, src) in bright_centres(img, r.bright / 255.0) {
         let t = r.plane / 100.0;
         let c = [c[0] + (mid[0] - c[0]) * t, c[1] + (mid[1] - c[1]) * t];
-        let reach = radius + half * 3.0;
+        let reach = radius * radial_size_max(&r.curves) + half * 3.0;
         let (x0, x1) = ((c[0] - reach).floor().max(0.0) as usize, (c[0] + reach).ceil().clamp(0.0, w as f32 - 1.0) as usize);
         let (y0, y1) = ((c[1] - reach).floor().max(0.0) as usize, (c[1] + reach).ceil().clamp(0.0, h as f32 - 1.0) as usize);
         for y in y0..=y1 {
             for x in x0..=x1 {
-                let d = ((x as f32 + 0.5 - c[0]).powi(2) + (y as f32 + 0.5 - c[1]).powi(2)).sqrt() - radius;
+                let (dx, dy) = (x as f32 + 0.5 - c[0], y as f32 + 0.5 - c[1]);
+                let around = angle_fraction(dx, dy);
+                let d = (dx * dx + dy * dy).sqrt() - radius * radial_size(&r.curves, around);
                 let a = (-0.5 * (d / half).powi(2)).exp();
                 if a < 1e-3 {
                     continue;
                 }
                 let side = ((d / half) * 0.5 + 0.5).clamp(0.0, 1.0);
                 let i = y * w + x;
+                let col = lens_color(r.inner, r.outer, &r.curves, side, around);
                 for j in 0..3 {
-                    let radial = r.inner[j] * (1.0 - side) + r.outer[j] * side;
-                    add[i][j] += (radial * (1.0 - mix) + src[j] * mix) * a * k;
+                    add[i][j] += (col[j] * (1.0 - mix) + src[j] * mix) * a * k;
                 }
             }
         }
@@ -384,7 +426,8 @@ fn secondary(img: &mut RgbaImage, s: &Secondary) {
     let mut add = vec![[0.0f32; 3]; w * h];
     for (c, src) in bright_centres(img, s.bright / 255.0) {
         for &(plane, size) in &s.discs {
-            let r = (size.max(0.0) / 100.0 * diag).max(0.5);
+            let r0 = (size.max(0.0) / 100.0 * diag).max(0.5);
+            let r = r0 * radial_size_max(&s.curves).max(1e-3);
             let t = plane / 100.0;
             let p = [c[0] + (mid[0] - c[0]) * t, c[1] + (mid[1] - c[1]) * t];
             let (x0, x1) = ((p[0] - r - 1.0).floor().max(0.0) as usize, (p[0] + r + 1.0).ceil().clamp(0.0, w as f32 - 1.0) as usize);
@@ -395,6 +438,8 @@ fn secondary(img: &mut RgbaImage, s: &Secondary) {
             for y in y0..=y1 {
                 for x in x0..=x1 {
                     let q = [x as f32 + 0.5 - p[0], y as f32 + 0.5 - p[1]];
+                    let around = angle_fraction(q[0], q[1]);
+                    let r = (r0 * radial_size(&s.curves, around)).max(1e-3);
                     let mut d = (q[0] * q[0] + q[1] * q[1]).sqrt() / r;
                     if n > 0.0 {
                         // A regular polygon with a corner at 0 degrees: its edge
@@ -409,10 +454,9 @@ fn secondary(img: &mut RgbaImage, s: &Secondary) {
                         continue;
                     }
                     let i = y * w + x;
-                    let d = d.clamp(0.0, 1.0);
+                    let col = lens_color(s.inner, s.outer, &s.curves, d.clamp(0.0, 1.0), around);
                     for j in 0..3 {
-                        let radial = s.inner[j] * (1.0 - d) + s.outer[j] * d;
-                        add[i][j] += (radial * (1.0 - mix) + src[j] * mix) * a * k;
+                        add[i][j] += (col[j] * (1.0 - mix) + src[j] * mix) * a * k;
                     }
                 }
             }
@@ -609,8 +653,8 @@ mod tests {
                 i.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
             }
         }
-        let s = Star { scatter: false, seed: 1357, qty: 4, size: 30.0, intensity: 100.0, width: 2.0, angle: 0.0, taper: 0.0, sharp: 8.0, use_source_color: 0.0, inner: [1.0, 0.0, 0.0], outer: [1.0, 0.0, 0.0], bright: 200.0 };
-        apply(&mut i, &[ImageEffect::Star(s)]);
+        let s = Star { scatter: false, seed: 1357, qty: 4, size: 30.0, intensity: 100.0, width: 2.0, angle: 0.0, taper: 0.0, sharp: 8.0, use_source_color: 0.0, inner: [1.0, 0.0, 0.0], outer: [1.0, 0.0, 0.0], bright: 200.0, curves: LensCurves::default() };
+        apply(&mut i, &[ImageEffect::Star(s.clone())]);
         // On a spoke (to the right, 4 px... 15 px out) red; between spokes (45 degrees) dark.
         assert!(i.get_pixel(65, 50).0[0] > 60, "{:?}", i.get_pixel(65, 50));
         assert!(i.get_pixel(50, 35).0[0] > 60, "{:?}", i.get_pixel(50, 35));
@@ -618,7 +662,7 @@ mod tests {
         // Rotated 45 degrees the spokes run along the diagonals instead.
         let mut j = RgbaImage::from_pixel(101, 101, image::Rgba([0, 0, 0, 255]));
         j.put_pixel(50, 50, image::Rgba([255, 255, 255, 255]));
-        apply(&mut j, &[ImageEffect::Star(Star { angle: 45.0, ..s })]);
+        apply(&mut j, &[ImageEffect::Star(Star { angle: 45.0, ..s.clone() })]);
         assert!(j.get_pixel(61, 39).0[0] > 40 && j.get_pixel(65, 50).0[0] < 10, "{:?} {:?}", j.get_pixel(61, 39), j.get_pixel(65, 50));
         // Ray: many thin rays all round, not the same each way.
         let mut r = RgbaImage::from_pixel(101, 101, image::Rgba([0, 0, 0, 255]));
@@ -633,7 +677,7 @@ mod tests {
         // A bright spot up left of the centre: Plane 200 mirrors it through the centre.
         let mut i = RgbaImage::from_pixel(101, 101, image::Rgba([0, 0, 0, 255]));
         i.put_pixel(30, 30, image::Rgba([255, 255, 255, 255]));
-        let s = Secondary { discs: vec![(200.0, 5.0)], intensity: 100.0, sides: 0, use_source_color: 0.0, inner: [0.0, 1.0, 0.0], outer: [0.0, 1.0, 0.0], bright: 200.0 };
+        let s = Secondary { discs: vec![(200.0, 5.0)], intensity: 100.0, sides: 0, use_source_color: 0.0, inner: [0.0, 1.0, 0.0], outer: [0.0, 1.0, 0.0], bright: 200.0, curves: LensCurves::default() };
         apply(&mut i, &[ImageEffect::Secondary(s.clone())]);
         assert!(i.get_pixel(70, 70).0[1] > 200, "the disc at the mirrored point: {:?}", i.get_pixel(70, 70));
         assert!(i.get_pixel(70, 78).0[1] < 5, "radius about 7 px: {:?}", i.get_pixel(70, 78));
@@ -657,11 +701,73 @@ mod tests {
         let mut i = RgbaImage::from_pixel(101, 101, image::Rgba([0, 0, 0, 255]));
         i.put_pixel(50, 50, image::Rgba([255, 255, 255, 255]));
         // Radius 10% of the diagonal (about 14 px), 3 px thick, red.
-        apply(&mut i, &[ImageEffect::Ring(Ring { size: 10.0, intensity: 100.0, plane: 0.0, thickness: 3.0, use_source_color: 0.0, inner: [1.0, 0.0, 0.0], outer: [1.0, 0.0, 0.0], bright: 200.0 })]);
+        apply(&mut i, &[ImageEffect::Ring(Ring { size: 10.0, intensity: 100.0, plane: 0.0, thickness: 3.0, use_source_color: 0.0, inner: [1.0, 0.0, 0.0], outer: [1.0, 0.0, 0.0], bright: 200.0, curves: LensCurves::default() })]);
         for (x, y) in [(64, 50), (36, 50), (50, 64), (50, 36)] {
             assert!(i.get_pixel(x, y).0[0] > 120, "on the ring at ({x}, {y}): {:?}", i.get_pixel(x, y));
         }
         assert!(i.get_pixel(57, 50).0[0] < 10, "inside it dark: {:?}", i.get_pixel(57, 50));
+    }
+
+    fn spot() -> RgbaImage {
+        let mut i = RgbaImage::from_pixel(101, 101, image::Rgba([0, 0, 0, 255]));
+        i.put_pixel(50, 50, image::Rgba([255, 255, 255, 255]));
+        i
+    }
+
+    fn red_ring(curves: LensCurves) -> RgbaImage {
+        let mut i = spot();
+        apply(&mut i, &[ImageEffect::Ring(Ring { size: 10.0, intensity: 100.0, plane: 0.0, thickness: 3.0, use_source_color: 0.0, inner: [1.0, 0.0, 0.0], outer: [0.0, 0.0, 1.0], bright: 200.0, curves })]);
+        i
+    }
+
+    #[test]
+    fn radial_falloff_curve_weights_the_inner_and_outer_colours() {
+        // The reference's default fades inner to outer across the band.
+        let d = red_ring(LensCurves::default());
+        let p = d.get_pixel(64, 50).0;
+        assert!(p[0] > 40 && p[2] > 40, "both colours on the default band: {p:?}");
+        // A curve at 1 all the way keeps the inner colour only.
+        let inner = red_ring(LensCurves { radial_falloff: vec![[0.0, 1.0], [1.0, 1.0]], ..Default::default() });
+        let p = inner.get_pixel(64, 50).0;
+        assert!(p[0] > 100 && p[2] < 3, "inner only: {p:?}");
+        let outer = red_ring(LensCurves { radial_falloff: vec![[0.0, 0.0], [1.0, 0.0]], ..Default::default() });
+        let p = outer.get_pixel(64, 50).0;
+        assert!(p[2] > 100 && p[0] < 3, "outer only: {p:?}");
+    }
+
+    #[test]
+    fn circular_color_and_its_falloff_colour_the_quadrants() {
+        // Mix 100: the Circular Color alone; a flat falloff curve keeps each
+        // quadrant's own colour (right red, up green, left blue, down white).
+        let c = LensCurves { mix: 100.0, circular: [glam::Vec3::X, glam::Vec3::Y, glam::Vec3::Z, glam::Vec3::ONE], circular_falloff: vec![[0.0, 1.0], [1.0, 1.0]], ..Default::default() };
+        let i = red_ring(c.clone());
+        let px = |x: u32, y: u32| i.get_pixel(x, y).0;
+        // Just past each quadrant's start (counter-clockwise from the right).
+        let at = |deg: f32| { let a = deg.to_radians(); px((50.5 + 14.0 * a.cos()) as u32, (50.5 - 14.0 * a.sin()) as u32) };
+        let (r, g, b, w) = (at(10.0), at(100.0), at(190.0), at(280.0));
+        assert!(r[0] > 100 && r[1] < 3 && r[2] < 3, "{r:?}");
+        assert!(g[1] > 100 && g[0] < 3 && g[2] < 3, "{g:?}");
+        assert!(b[2] > 100 && b[0] < 3 && b[1] < 3, "{b:?}");
+        assert!(w[0] > 100 && w[1] > 100 && w[2] > 100, "{w:?}");
+        // The default falloff blends into the next quadrant's colour.
+        let blend = red_ring(LensCurves { circular_falloff: LensCurves::default().circular_falloff, ..c });
+        let a = 80f32.to_radians();
+        let p = blend.get_pixel((50.5 + 14.0 * a.cos()) as u32, (50.5 - 14.0 * a.sin()) as u32).0;
+        assert!(p[1] > p[0], "near the top mostly the next (green): {p:?}");
+    }
+
+    #[test]
+    fn radial_size_curve_sizes_the_element_round_its_centre() {
+        // Half size on the left half of the turn (90 to 270 degrees).
+        let c = LensCurves { radial_size: vec![[0.0, 1.0], [0.24, 1.0], [0.26, 0.5], [0.74, 0.5], [0.76, 1.0], [1.0, 1.0]], ..Default::default() };
+        let i = red_ring(c.clone());
+        assert!(i.get_pixel(64, 50).0[0] > 40, "full radius on the right");
+        assert!(i.get_pixel(36, 50).0[0] < 10 && i.get_pixel(43, 50).0[0] > 40, "half radius on the left: {:?}", i.get_pixel(43, 50));
+        // Star spokes too: the left spoke is half as long.
+        let mut s = spot();
+        apply(&mut s, &[ImageEffect::Star(Star { scatter: false, seed: 1357, qty: 2, size: 30.0, intensity: 100.0, width: 2.0, angle: 0.0, taper: 0.0, sharp: 8.0, use_source_color: 0.0, inner: [1.0, 0.0, 0.0], outer: [1.0, 0.0, 0.0], bright: 200.0, curves: c })]);
+        assert!(s.get_pixel(73, 50).0[0] > 10, "right spoke 23 px out: {:?}", s.get_pixel(73, 50));
+        assert!(s.get_pixel(27, 50).0[0] < 3, "left spoke ends at about 21 px: {:?}", s.get_pixel(27, 50));
     }
 
     #[test]

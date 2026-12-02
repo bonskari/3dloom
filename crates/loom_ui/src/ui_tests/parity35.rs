@@ -1,0 +1,97 @@
+//! The parity35 round.
+
+use super::*;
+use crate::dialogs::environment::TITLE as ENV_TITLE;
+use loom_scene::environment::EffectKind;
+
+fn window_rect(h: &Harness, id: egui::Id) -> egui::Rect {
+    h.ctx.memory(|m| m.area_rect(id)).unwrap_or_else(|| panic!("window {id:?} is shown"))
+}
+
+/// Environment and Effects > Lens Effects > Ring Element: Size Curve opens
+/// the Radial Size dialog, Insert and a click in its graph add a point, and
+/// the Radial Color's Falloff Curve opens the Radial Falloff dialog.
+#[test]
+fn lens_ring_size_curve_dialog_adds_a_point() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1400.0));
+    h.cmd(Command::AddEffect { kind: "Lens Effects".into(), name: None });
+    h.key(egui::Key::Num8);
+    h.frames(2);
+    let win = window_rect(&h, egui::Id::new(ENV_TITLE));
+    click_text(&mut h, "Effects", win, 0.0);
+    h.frames(4);
+    let win = window_rect(&h, egui::Id::new(ENV_TITLE));
+    click_text(&mut h, "Lens Effects", win, 0.0);
+    h.frames(4);
+    let win = window_rect(&h, egui::Id::new(ENV_TITLE));
+    click_text(&mut h, "Glow Element", win, 0.0);
+    h.frames(12);
+    let win = window_rect(&h, egui::Id::new(ENV_TITLE));
+    click_text(&mut h, "Ring Element", win, 0.0);
+    h.frames(12);
+    let win = window_rect(&h, egui::Id::new(ENV_TITLE));
+    click_text(&mut h, "Size Curve", win, 0.0);
+    h.frames(4);
+    let cw = window_rect(&h, egui::Id::new("lens_curve_window"));
+    assert!(h.text_rect("Radial Size", cw).is_some(), "the Radial Size dialog");
+    click_text(&mut h, "Insert", cw, 0.0);
+    let insert = h.text_rect("Insert", cw).unwrap();
+    // The graph is under the Move / Insert row.
+    h.click(egui::pos2(insert.left() + 20.0, insert.bottom() + 40.0));
+    h.frames(2);
+    let EffectKind::Glow(g) = &h.app.state.scene.environment.effects[0].kind else { panic!("Lens Effects") };
+    let pts = g.ring.curves.radial_size.clone();
+    assert_eq!(pts.len(), 3, "a point inserted: {pts:?}");
+    assert!(pts[1][0] > 0.0 && pts[1][0] < 1.0 && pts[1][1] < 1.0, "{pts:?}");
+    // Undo takes the point away again.
+    h.cmd(Command::UndoSceneOperation);
+    let EffectKind::Glow(g) = &h.app.state.scene.environment.effects[0].kind else { panic!("Lens Effects") };
+    assert_eq!(g.ring.curves.radial_size.len(), 2);
+    // The Radial Color's Falloff Curve (the first of the two) opens Radial Falloff.
+    let win = window_rect(&h, egui::Id::new(ENV_TITLE));
+    let first = h.find_all(egui::accesskit::Role::Button, "Falloff Curve").into_iter().filter(|r| win.contains(r.center())).min_by(|a, b| a.top().total_cmp(&b.top())).expect("Falloff Curve buttons");
+    h.click(first.center());
+    h.frames(4);
+    let cw = window_rect(&h, egui::Id::new("lens_curve_window"));
+    assert!(h.text_rect("Radial Falloff", cw).is_some(), "the Radial Falloff dialog");
+}
+
+/// Utilities > More... > Follow/Bank: Apply Follow keys the selected box's
+/// rotation so it turns with its motion; Bank ticks; Close ends it.
+#[test]
+fn follow_bank_utility_applies_follow_to_the_selection() {
+    use egui::accesskit::Role;
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [4.0; 3] });
+    let id = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::AutoKeyModeToggle);
+    for (f, p) in [(0, [0.0, 0.0, 0.0]), (10, [100.0, 0.0, 0.0]), (20, [100.0, 100.0, 0.0])] {
+        h.cmd(Command::SetFrame { frame: f });
+        h.cmd(Command::SetTransform { id: id.0, position: Some(p), rotation_deg: None, scale: None });
+    }
+    h.cmd(Command::AutoKeyModeToggle);
+    h.cmd(Command::SetFrame { frame: 0 });
+    h.app.panel_tab = crate::Tab::Utilities;
+    h.frames(2);
+    h.click(h.find(Role::Button, "More...").center());
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("utilities_more"))).expect("the Utilities list");
+    h.frames(30);
+    h.click(h.text_rect("Follow/Bank", win).expect("Follow/Bank in the list").center());
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("utilities_more"))).unwrap();
+    h.click(h.text_rect("OK", win).unwrap().center());
+    h.frames(2);
+    assert_eq!(h.app.utility, crate::command_panel::utilities::Utility::FollowBank);
+    let name = h.app.state.scene.node(id).unwrap().name.clone();
+    assert!(!h.text_rects(&name).is_empty(), "the Selected Object's name {name}");
+    h.click(h.find(Role::CheckBox, "Bank").center());
+    assert!(h.app.follow_bank.bank);
+    h.click(h.find(Role::Button, "Apply Follow").center());
+    h.frames(2);
+    let rot = &h.app.state.scene.node(id).unwrap().transform.rotation;
+    assert!(rot.is_animated(), "rotation keys made");
+    assert!(rot.get_at(0.0).z.abs() < 30.0 && rot.get_at(18.0).z > 45.0, "heading +X, then turned towards +Y: {:?} {:?}", rot.get_at(0.0), rot.get_at(18.0));
+    h.click(h.find(Role::Button, "Close").center());
+    assert_eq!(h.app.utility, crate::command_panel::utilities::Utility::None);
+}

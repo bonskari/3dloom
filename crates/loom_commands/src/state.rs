@@ -740,9 +740,10 @@ impl CoordSystem {
 }
 
 /// Every utility of the Utilities panel (More... lists them; Configure Button Sets places them).
-pub const UTILITIES: [&str; 15] = [
+pub const UTILITIES: [&str; 16] = [
     "Measure", "Rescale World Units", "Collapse", "Color Clipboard", "Reset XForm", "Assign Vertex Colors", "Link Inheritance (Selected)",
     "Channel Info", "UVW Remove", "Bitmap/Photometric Paths", "Panorama Exporter", "Camera Match", "Resource Collector", "IFL Manager", "Shape Check",
+    "Follow/Bank",
 ];
 
 fn one_u32() -> u32 {
@@ -2555,8 +2556,8 @@ impl AppState {
             show_key_times: false,
             show_ghosting: false,
             xview: crate::xview::XView::default(),
-            // Resource Collector is under More... only.
-            utility_buttons: UTILITIES.iter().filter(|s| !matches!(**s, "Resource Collector" | "IFL Manager" | "Shape Check")).map(|s| (*s).to_owned()).collect(),
+            // Resource Collector, IFL Manager, Shape Check and Follow/Bank are under More... only.
+            utility_buttons: UTILITIES.iter().filter(|s| !matches!(**s, "Resource Collector" | "IFL Manager" | "Shape Check" | "Follow/Bank")).map(|s| (*s).to_owned()).collect(),
             show_vertices: false,
             show_statistics: false,
             isolation: None,

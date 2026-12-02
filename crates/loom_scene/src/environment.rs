@@ -393,13 +393,14 @@ pub struct ManualSecondary {
     pub sides: u32,
     pub inner_color: Param<Vec3>,
     pub outer_color: Param<Vec3>,
+    pub curves: LensCurves,
 }
 
 impl Default for ManualSecondary {
     /// Intensity, Plane, Use Source Color and Sides as the reference's
     /// rollout; Size is this build's (its scale differs from the reference's).
     fn default() -> Self {
-        Self { on: false, size: p(5.0), intensity: p(30.0), plane: p(150.0), use_source_color: p(20.0), sides: 0, inner_color: p(Vec3::ONE), outer_color: p(Vec3::ONE) }
+        Self { on: false, size: p(5.0), intensity: p(30.0), plane: p(150.0), use_source_color: p(20.0), sides: 0, inner_color: p(Vec3::ONE), outer_color: p(Vec3::ONE), curves: LensCurves::default() }
     }
 }
 
@@ -422,6 +423,7 @@ pub struct AutoSecondary {
     pub sides: u32,
     pub inner_color: Param<Vec3>,
     pub outer_color: Param<Vec3>,
+    pub curves: LensCurves,
 }
 
 impl Default for AutoSecondary {
@@ -429,7 +431,59 @@ impl Default for AutoSecondary {
     /// Min, Max and Axis are this build's (their scale differs from the
     /// reference's).
     fn default() -> Self {
-        Self { on: false, min: p(1.0), max: p(5.0), axis: p(1.0), intensity: p(30.0), qty: 12, use_source_color: p(20.0), sides: 0, inner_color: p(Vec3::ONE), outer_color: p(Vec3::ONE) }
+        Self { on: false, min: p(1.0), max: p(5.0), axis: p(1.0), intensity: p(30.0), qty: 12, use_source_color: p(20.0), sides: 0, inner_color: p(Vec3::ONE), outer_color: p(Vec3::ONE), curves: LensCurves::default() }
+    }
+}
+
+/// The curves and Circular Color of a lens element: the Radial Falloff,
+/// Circular Falloff and Radial Size dialogs edit the curves, each a list of
+/// points (x 0–1 left to right, y 0–1) joined by straight lines.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LensCurves {
+    /// Radial Falloff: the weight of the inner Radial Color from the centre
+    /// (x 0) to the edge (x 1); the outer colour takes the rest. The
+    /// reference's default: 1 at the centre fading to 0 at the edge.
+    pub radial_falloff: Vec<[f32; 2]>,
+    /// Circular Color: the four quadrant colours, counter-clockwise from
+    /// the right (sRGB 0–1).
+    pub circular: [Vec3; 4],
+    /// Mix: 0 the Radial Color only, 100 the Circular Color only.
+    pub mix: f32,
+    /// Circular Falloff: across each quadrant (x 0–1), the weight of its
+    /// colour against the next quadrant's.
+    pub circular_falloff: Vec<[f32; 2]>,
+    /// Radial Size: the element's size around its centre (x 0–1 a full
+    /// turn counter-clockwise from the right), as a fraction of Size. The
+    /// reference's default: 1 all the way round.
+    pub radial_size: Vec<[f32; 2]>,
+}
+
+impl Default for LensCurves {
+    /// The curves as the reference describes them; the Circular Color
+    /// swatches (white) and Mix (0) are this build's.
+    fn default() -> Self {
+        let fade = vec![[0.0, 1.0], [1.0, 0.0]];
+        Self { radial_falloff: fade.clone(), circular: [Vec3::ONE; 4], mix: 0.0, circular_falloff: fade, radial_size: vec![[0.0, 1.0], [1.0, 1.0]] }
+    }
+}
+
+impl LensCurves {
+    /// The value of curve `points` at `x` (straight between points, held
+    /// past the ends).
+    pub fn at(points: &[[f32; 2]], x: f32) -> f32 {
+        let Some(first) = points.first() else { return 1.0 };
+        if x <= first[0] {
+            return first[1];
+        }
+        for w in points.windows(2) {
+            if x <= w[1][0] {
+                let span = w[1][0] - w[0][0];
+                let k = if span > 1e-6 { (x - w[0][0]) / span } else { 1.0 };
+                return w[0][1] + (w[1][1] - w[0][1]) * k;
+            }
+        }
+        points.last().unwrap()[1]
     }
 }
 
@@ -456,12 +510,13 @@ pub struct StarElement {
     pub use_source_color: Param<f32>,
     pub inner_color: Param<Vec3>,
     pub outer_color: Param<Vec3>,
+    pub curves: LensCurves,
 }
 
 impl StarElement {
     /// This build's starting values (the reference documents only Qty 6).
     pub fn star() -> Self {
-        Self { on: false, size: p(10.0), intensity: p(100.0), width: p(1.0), angle: p(0.0), taper: p(0.0), sharp: p(8.0), qty: 6, use_source_color: p(0.0), inner_color: p(Vec3::ONE), outer_color: p(Vec3::ONE) }
+        Self { on: false, size: p(10.0), intensity: p(100.0), width: p(1.0), angle: p(0.0), taper: p(0.0), sharp: p(8.0), qty: 6, use_source_color: p(0.0), inner_color: p(Vec3::ONE), outer_color: p(Vec3::ONE), curves: LensCurves::default() }
     }
 
     pub fn streak() -> Self {
@@ -489,12 +544,13 @@ pub struct RingElement {
     pub use_source_color: Param<f32>,
     pub inner_color: Param<Vec3>,
     pub outer_color: Param<Vec3>,
+    pub curves: LensCurves,
 }
 
 impl Default for RingElement {
     /// This build's starting values.
     fn default() -> Self {
-        Self { on: false, size: p(5.0), intensity: p(100.0), plane: p(0.0), thickness: p(4.0), use_source_color: p(0.0), inner_color: p(Vec3::ONE), outer_color: p(Vec3::ONE) }
+        Self { on: false, size: p(5.0), intensity: p(100.0), plane: p(0.0), thickness: p(4.0), use_source_color: p(0.0), inner_color: p(Vec3::ONE), outer_color: p(Vec3::ONE), curves: LensCurves::default() }
     }
 }
 

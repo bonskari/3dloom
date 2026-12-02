@@ -100,6 +100,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         c if crate::explorer::handles(&c) => crate::explorer::execute(state, c),
         c if crate::schematic::handles(&c) => crate::schematic::execute(state, c),
         c if crate::color_clipboard::handles(&c) => crate::color_clipboard::execute(state, c),
+        c if crate::follow_bank::handles(&c) => crate::follow_bank::execute(state, c),
         C::UnwrapUvwModifier => crate::unwrap::execute(state, cmd),
         c if c.group() == crate::Group::UnwrapUVW => crate::unwrap::execute(state, c),
         c if c.group() == crate::Group::Skin => crate::skin::execute(state, c),

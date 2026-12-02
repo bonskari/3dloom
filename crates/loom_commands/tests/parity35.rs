@@ -1,0 +1,89 @@
+//! The parity35 round: lens element curves and Circular Color, the
+//! Follow/Bank utility, Angle Snap on FOV / Roll and spotlight cones.
+
+use loom_commands::{execute, execute_json, AppState, Command};
+use loom_scene::environment::EffectKind;
+use serde_json::json;
+
+fn ok(s: &mut AppState, cmd: &str, args: serde_json::Value) -> serde_json::Value {
+    let r = execute_json(s, &json!({ "cmd": cmd, "args": args }));
+    assert_eq!(r["ok"], true, "{cmd}: {r}");
+    r
+}
+
+fn err(s: &mut AppState, cmd: &str, args: serde_json::Value) -> String {
+    let r = execute_json(s, &json!({ "cmd": cmd, "args": args }));
+    assert_eq!(r["ok"], false, "{cmd} should fail: {r}");
+    r["error"].as_str().unwrap_or_default().to_owned()
+}
+
+/// Lens Element Curves: the reference's default curves, edits checked and
+/// kept per element, one undo step each, saved with the scene.
+#[test]
+fn lens_element_curves_are_kept_per_element_and_undo() {
+    let mut s = AppState::new();
+    ok(&mut s, "Add Effect", json!({ "kind": "Lens Effects" }));
+    {
+        let EffectKind::Glow(g) = &s.scene.environment.effects[0].kind else { panic!() };
+        assert_eq!(g.ring.curves.radial_falloff, vec![[0.0, 1.0], [1.0, 0.0]], "a fade from 1 at the centre to 0 at the edge");
+        assert_eq!(g.star.curves.radial_size, vec![[0.0, 1.0], [1.0, 1.0]], "the same size all round");
+        assert_eq!(g.ring.curves.mix, 0.0);
+    }
+    ok(&mut s, "Lens Element Curves", json!({ "index": 0, "element": "Ring", "radial_size": [[0.0, 1.0], [0.5, 0.25], [1.0, 1.0]], "mix": 40.0, "circular": [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]] }));
+    ok(&mut s, "Lens Element Curves", json!({ "index": 0, "element": "Ray", "radial_falloff": [[0.1, 1.0], [0.9, 1.0]] }));
+    assert!(err(&mut s, "Lens Element Curves", json!({ "index": 0, "element": "Ring", "radial_size": [[0.0, 1.0]] })).contains("two points"));
+    assert!(err(&mut s, "Lens Element Curves", json!({ "index": 0, "element": "Ring", "radial_size": [[0.0, 1.0], [0.6, 0.5], [0.4, 1.0]] })).contains("left to right"));
+    assert!(err(&mut s, "Lens Element Curves", json!({ "index": 0, "element": "Ring", "radial_size": [[0.0, 1.5], [1.0, 1.0]] })).contains("0-1"));
+    assert!(err(&mut s, "Lens Element Curves", json!({ "index": 0, "element": "Glow", "mix": 10.0 })).contains("unknown lens element"));
+    {
+        let EffectKind::Glow(g) = &s.scene.environment.effects[0].kind else { panic!() };
+        assert_eq!(g.ring.curves.radial_size[1], [0.5, 0.25]);
+        assert_eq!(g.ring.curves.mix, 40.0);
+        assert_eq!(g.ring.curves.circular[2], glam::Vec3::Z);
+        assert_eq!(g.ray.curves.radial_falloff, vec![[0.0, 1.0], [1.0, 1.0]], "the ends are moved to x 0 and 1");
+        assert_eq!(g.star.curves, Default::default(), "other elements keep theirs");
+    }
+    execute(&mut s, Command::UndoSceneOperation).unwrap();
+    let EffectKind::Glow(g) = &s.scene.environment.effects[0].kind else { panic!() };
+    assert_eq!(g.ray.curves, Default::default(), "one undo step");
+    assert_eq!(g.ring.curves.mix, 40.0);
+}
+
+/// A box keyed to run +X over frames 0-10, then +Y to 20.
+fn moving_box(s: &mut AppState) -> u64 {
+    let r = execute(s, Command::CreatePrimitive { kind: loom_commands::PrimitiveKind::Box, position: [0.0; 3], size: [4.0; 3] }).unwrap();
+    let id = r["id"].as_u64().unwrap_or_else(|| s.selection.iter().next().unwrap().0);
+    execute(s, Command::AutoKeyModeToggle).unwrap();
+    for (f, p) in [(0, [0.0, 0.0, 0.0]), (10, [100.0, 0.0, 0.0]), (20, [100.0, 100.0, 0.0])] {
+        execute(s, Command::SetFrame { frame: f }).unwrap();
+        execute(s, Command::SetTransform { id, position: Some(p), rotation_deg: None, scale: None }).unwrap();
+    }
+    execute(s, Command::AutoKeyModeToggle).unwrap();
+    id
+}
+
+/// Follow/Bank: rotation keys turn the box's X axis along its motion; a
+/// second Apply replaces the keys in the range; Bank rolls it into the turn.
+#[test]
+fn follow_bank_keys_rotation_along_the_motion() {
+    let mut s = AppState::new();
+    let id = moving_box(&mut s);
+    let node = loom_scene::NodeId(id);
+    ok(&mut s, "Follow Bank", json!({ "bank": false, "bank_amount": 0.5, "smoothness": 0.5, "allow_upside_down": false, "start": 2, "end": 18, "samples": 3 }));
+    let rot_at = |s: &AppState, t: f32| s.scene.node(node).unwrap().transform.rotation.get_at(t);
+    let keys = |s: &AppState| s.scene.node(node).unwrap().transform.rotation.keys().map(|k| k.tracks[2].keys.iter().map(|k| k.time).collect::<Vec<_>>()).unwrap_or_default();
+    assert_eq!(keys(&s), vec![2.0, 10.0, 18.0]);
+    assert!(rot_at(&s, 2.0).z.abs() < 15.0, "heading about +X: {:?}", rot_at(&s, 2.0));
+    assert!((rot_at(&s, 18.0).z - 90.0).abs() < 15.0, "heading about +Y: {:?}", rot_at(&s, 18.0));
+    // Again with more samples: the old keys in the range are replaced.
+    ok(&mut s, "Follow Bank", json!({ "bank": false, "bank_amount": 0.5, "smoothness": 0.5, "allow_upside_down": false, "start": 2, "end": 18, "samples": 5 }));
+    assert_eq!(keys(&s), vec![2.0, 6.0, 10.0, 14.0, 18.0]);
+    // Bank: rolled about X at the corner (a left turn rolls one way).
+    ok(&mut s, "Follow Bank", json!({ "bank": true, "bank_amount": 0.5, "smoothness": 0.5, "allow_upside_down": false, "start": 2, "end": 18, "samples": 5 }));
+    let corner = rot_at(&s, 10.0);
+    assert!(corner.x.abs() > 5.0, "banked at the corner: {corner:?}");
+    assert!(rot_at(&s, 2.0).x.abs() < corner.x.abs(), "less on the straight");
+    assert!(err(&mut s, "Follow Bank", json!({ "bank": false, "bank_amount": 0.5, "smoothness": 0.5, "allow_upside_down": false, "start": 5, "end": 5, "samples": 3 })).contains("End"));
+    execute(&mut s, Command::UndoSceneOperation).unwrap();
+    assert!(rot_at(&s, 10.0).x.abs() < 1.0, "one undo step takes the bank away");
+}

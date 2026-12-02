@@ -335,6 +335,7 @@ pub struct LoomApp {
     pub helper_class: &'static str,
     /// Camera Match utility: Iterations and Freeze FOV.
     pub camera_match_iterations: u32,
+    pub follow_bank: command_panel::utilities::FollowBankSettings,
     pub camera_match_freeze_fov: bool,
     /// Camera Match > Assign Position: a click in a viewport places the
     /// selected CamPoint's screen coordinates.
@@ -626,6 +627,7 @@ impl LoomApp {
             utilities_more: false,
             helper_class: "Standard",
             camera_match_iterations: 500,
+            follow_bank: Default::default(),
             camera_match_assign: false,
             camera_match_freeze_fov: false,
             stack_height: 90.0,

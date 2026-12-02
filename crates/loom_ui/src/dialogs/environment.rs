@@ -8,7 +8,7 @@ use eframe::egui;
 use glam::Vec3;
 use loom_commands::environment::EnvironmentTab;
 use loom_commands::{Command, Dialog};
-use loom_scene::environment::{AtmosphereKind, BlurType, EffectKind, EnvMapping, ExposureKind, LayerFalloff};
+use loom_scene::environment::{AtmosphereKind, BlurType, EffectKind, EnvMapping, ExposureKind, LayerFalloff, LensCurves};
 use serde_json::{json, Value};
 
 /// The window's title (also its egui id).
@@ -646,6 +646,83 @@ fn merge_list(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool, atmospher
     }
 }
 
+/// The lens curve window open: the Lens Effects entry, its element and the
+/// curve (Radial Falloff, Circular Falloff or Radial Size).
+fn curve_open_id() -> egui::Id {
+    sel_id("lens_curve")
+}
+
+/// A lens element's Radial Color Falloff Curve, Circular Color (four
+/// swatches, Mix, Falloff Curve) and Radial Size Size Curve rows, in the
+/// element's two-column grid.
+fn curves_rows(ui: &mut egui::Ui, app: &mut LoomApp, i: usize, element: &str, c: &LensCurves) {
+    let open = |ui: &egui::Ui, curve: &'static str| ui.ctx().data_mut(|d| d.insert_temp(curve_open_id(), (i, element.to_owned(), curve)));
+    let set = |app: &mut LoomApp, k: &str, v: Value| run(app, "Lens Element Curves", json!({ "index": i, "element": element, k: v }));
+    ui.label("Radial Falloff:");
+    if ui.button("Falloff Curve").on_hover_text("Radial Falloff: the weight of the inner colour from the centre to the edge").clicked() {
+        open(ui, "Radial Falloff");
+    }
+    ui.end_row();
+    ui.label("Circular Color:");
+    ui.horizontal(|ui| {
+        for k in 0..4 {
+            if let Some(rgb) = swatch_only(ui, c.circular[k]) {
+                let mut q = c.circular.map(|v| v.to_array());
+                q[k] = rgb;
+                set(app, "circular", json!(q));
+            }
+        }
+    });
+    ui.end_row();
+    if let Some(v) = spin(ui, app, "Mix:", c.mix, 0.0..=100.0, 0.5) {
+        set(app, "mix", json!(v));
+    }
+    ui.label("Circular Falloff:");
+    if ui.button("Falloff Curve").on_hover_text("Circular Falloff: the weight of each quadrant's colour against the next").clicked() {
+        open(ui, "Circular Falloff");
+    }
+    ui.end_row();
+    ui.label("Radial Size:");
+    if ui.button("Size Curve").on_hover_text("Radial Size: the size round the centre").clicked() {
+        open(ui, "Radial Size");
+    }
+    ui.end_row();
+}
+
+/// The Radial Falloff / Circular Falloff / Radial Size dialog of the open
+/// lens curve, when it belongs to Lens Effects entry `i`: points dragged in
+/// the graph (Move), added (Insert) or removed (right-click); each finished
+/// edit is one Lens Element Curves command.
+fn curve_window(ctx: &egui::Context, app: &mut LoomApp, i: usize, g: &loom_scene::environment::Glow) {
+    let Some((index, element, curve)) = ctx.data(|d| d.get_temp::<(usize, String, &'static str)>(curve_open_id())) else { return };
+    if index != i {
+        return;
+    }
+    let curves = match element.as_str() {
+        "Star" => &g.star.curves,
+        "Streak" => &g.streak.curves,
+        "Ray" => &g.ray.curves,
+        "Ring" => &g.ring.curves,
+        "Manual" => &g.manual_secondary.curves,
+        _ => &g.auto_secondary.curves,
+    };
+    let (points, key) = match curve {
+        "Radial Falloff" => (&curves.radial_falloff, "radial_falloff"),
+        "Circular Falloff" => (&curves.circular_falloff, "circular_falloff"),
+        _ => (&curves.radial_size, "radial_size"),
+    };
+    let mut open = true;
+    egui::Window::new(curve).id(egui::Id::new("lens_curve_window")).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+        ui.label(format!("{element} element"));
+        if let Some(pts) = crate::curve_graph::show(ui, &format!("lens_{curve}"), points) {
+            run(app, "Lens Element Curves", json!({ "index": i, "element": element, key: pts }));
+        }
+    });
+    if !open {
+        ctx.data_mut(|d| d.remove::<(usize, String, &'static str)>(curve_open_id()));
+    }
+}
+
 fn effect_rollout(ui: &mut egui::Ui, app: &mut LoomApp, i: usize, kind: &EffectKind) {
     match kind {
         EffectKind::Glow(g) => {
@@ -724,6 +801,7 @@ fn effect_rollout(ui: &mut egui::Ui, app: &mut LoomApp, i: usize, kind: &EffectK
                         if let Some(c) = swatch(ui, "Radial Color (outer):", el.outer_color.get()) {
                             set(app, "outer_color", json!(c));
                         }
+                        curves_rows(ui, app, i, name, &el.curves);
                     });
                     ui.label("Apply Element To: Image Centers (filter: Bright).");
                 });
@@ -753,6 +831,7 @@ fn effect_rollout(ui: &mut egui::Ui, app: &mut LoomApp, i: usize, kind: &EffectK
                     if let Some(c) = swatch(ui, "Radial Color (outer):", r.outer_color.get()) {
                         set(app, "outer_color", json!(c));
                     }
+                    curves_rows(ui, app, i, "Ring", &r.curves);
                 });
             });
             for (name, on, sides) in [("Manual", g.manual_secondary.on, g.manual_secondary.sides), ("Auto", g.auto_secondary.on, g.auto_secondary.sides)] {
@@ -801,9 +880,11 @@ fn effect_rollout(ui: &mut egui::Ui, app: &mut LoomApp, i: usize, kind: &EffectK
                         if let Some(c) = swatch(ui, "Radial Color (outer):", outer) {
                             set(app, "outer_color", json!(c));
                         }
+                        curves_rows(ui, app, i, name, if name == "Manual" { &m.curves } else { &a.curves });
                     });
                 });
             }
+            curve_window(ui.ctx(), app, i, g);
         }
         EffectKind::Blur(b) => {
             egui::CollapsingHeader::new("Blur Parameters").default_open(true).show(ui, |ui| {

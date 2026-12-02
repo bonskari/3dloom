@@ -5,7 +5,7 @@
 //! and the fog volumes; [`crate::effects`] applies the image effects to a
 //! finished render.
 
-use loom_scene::environment::{AtmosphereKind, BlurType, EffectKind, EnvMapping, Environment, ExposureKind, LayerFalloff};
+use loom_scene::environment::{AtmosphereKind, LensCurves, BlurType, EffectKind, EnvMapping, Environment, ExposureKind, LayerFalloff};
 
 /// The exposure control in use (Active, and not "no exposure control").
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -157,6 +157,7 @@ pub struct Secondary {
     pub inner: [f32; 3],
     pub outer: [f32; 3],
     pub bright: f32,
+    pub curves: LensCurves,
 }
 
 /// Auto Secondary: `qty` discs spread evenly along 0..200 × `axis` % of the
@@ -173,7 +174,7 @@ pub fn auto_secondary_discs(qty: u32, min: f32, max: f32, axis: f32, seed: u32) 
         .collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Ring {
     pub size: f32,
     pub intensity: f32,
@@ -183,9 +184,10 @@ pub struct Ring {
     pub inner: [f32; 3],
     pub outer: [f32; 3],
     pub bright: f32,
+    pub curves: LensCurves,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Star {
     /// Ray: the spokes are randomly spaced and of random lengths.
     pub scatter: bool,
@@ -202,6 +204,7 @@ pub struct Star {
     pub inner: [f32; 3],
     pub outer: [f32; 3],
     pub bright: f32,
+    pub curves: LensCurves,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -352,6 +355,7 @@ impl EnvSettings {
                             inner: rgb(r.inner_color.get_at(t)),
                             outer: rgb(r.outer_color.get_at(t)),
                             bright: g.bright.get_at(t),
+                            curves: r.curves.clone(),
                         }));
                     }
                     for (el, scatter) in [(&g.star, false), (&g.streak, false), (&g.ray, true)].into_iter().filter(|(el, _)| el.on) {
@@ -369,6 +373,7 @@ impl EnvSettings {
                             inner: rgb(el.inner_color.get_at(t)),
                             outer: rgb(el.outer_color.get_at(t)),
                             bright: g.bright.get_at(t),
+                            curves: el.curves.clone(),
                         }));
                     }
                     let m = &g.manual_secondary;
@@ -381,6 +386,7 @@ impl EnvSettings {
                             inner: rgb(m.inner_color.get_at(t)),
                             outer: rgb(m.outer_color.get_at(t)),
                             bright: g.bright.get_at(t),
+                            curves: m.curves.clone(),
                         }));
                     }
                     let a = &g.auto_secondary;
@@ -393,6 +399,7 @@ impl EnvSettings {
                             inner: rgb(a.inner_color.get_at(t)),
                             outer: rgb(a.outer_color.get_at(t)),
                             bright: g.bright.get_at(t),
+                            curves: a.curves.clone(),
                         }));
                     }
                 }

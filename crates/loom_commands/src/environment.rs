@@ -59,6 +59,7 @@ pub fn handles(c: &C) -> bool {
             | C::LensRingParameters { .. }
             | C::LensGlobalsParameters { .. }
             | C::LensSecondaryParameters { .. }
+            | C::LensElementCurves { .. }
             | C::BlurParameters { .. }
             | C::BrightnessContrastParameters { .. }
             | C::ColorBalanceParameters { .. }
@@ -84,6 +85,23 @@ fn colour(c: [f32; 3]) -> Result<Vec3, String> {
     } else {
         Err(format!("colour {c:?}: 0-1"))
     }
+}
+
+/// A lens curve: at least two points, x 0-1 and rising, y 0-1; the first
+/// point is moved to x 0 and the last to x 1, so the curve spans the range.
+fn lens_curve(name: &str, mut points: Vec<[f32; 2]>) -> Result<Vec<[f32; 2]>, String> {
+    if points.len() < 2 {
+        return Err(format!("{name}: a curve needs at least two points"));
+    }
+    if points.iter().any(|p| !(0.0..=1.0).contains(&p[0]) || !(0.0..=1.0).contains(&p[1])) {
+        return Err(format!("{name}: points lie in 0-1"));
+    }
+    if points.windows(2).any(|w| w[1][0] < w[0][0]) {
+        return Err(format!("{name}: points go left to right"));
+    }
+    points[0][0] = 0.0;
+    points.last_mut().unwrap()[0] = 1.0;
+    Ok(points)
 }
 
 fn range(name: &str, v: f32, lo: f32, hi: f32) -> Result<f32, String> {
@@ -589,6 +607,33 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
                 set_opt(&mut a.outer_color, outer_color.map(colour).transpose()?);
             }
             commit(state, "Lens Secondary Parameters", e)?;
+            Ok(json!({ "index": index }))
+        }
+        C::LensElementCurves { index, element, radial_falloff, circular, mix, circular_falloff, radial_size } => {
+            let EffectKind::Glow(g) = &mut effect_mut(&mut e, index)?.kind else { return Err(not_a(index, "Lens Effects")) };
+            let c = match element.to_ascii_lowercase().as_str() {
+                "star" => &mut g.star.curves,
+                "streak" => &mut g.streak.curves,
+                "ray" => &mut g.ray.curves,
+                "ring" => &mut g.ring.curves,
+                "manual" => &mut g.manual_secondary.curves,
+                "auto" => &mut g.auto_secondary.curves,
+                _ => return Err(format!("unknown lens element {element:?} (Star, Streak, Ray, Ring, Manual, Auto)")),
+            };
+            for (name, curve, slot) in [("Radial Falloff", radial_falloff, &mut c.radial_falloff), ("Circular Falloff", circular_falloff, &mut c.circular_falloff), ("Radial Size", radial_size, &mut c.radial_size)] {
+                if let Some(points) = curve {
+                    *slot = lens_curve(name, points)?;
+                }
+            }
+            if let Some(q) = circular {
+                for (k, rgb) in q.into_iter().enumerate() {
+                    c.circular[k] = colour(rgb)?;
+                }
+            }
+            if let Some(v) = mix {
+                c.mix = percent("mix", v)?;
+            }
+            commit(state, "Lens Element Curves", e)?;
             Ok(json!({ "index": index }))
         }
         C::LensRingParameters { index, on, size, intensity, plane, thickness, use_source_color, inner_color, outer_color } => {

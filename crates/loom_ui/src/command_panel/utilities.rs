@@ -24,6 +24,7 @@ pub enum Utility {
     IflManager,
     ColorClipboard,
     ShapeCheck,
+    FollowBank,
 }
 
 /// A utility by its name (the button label).
@@ -44,6 +45,7 @@ pub fn utility_named(name: &str) -> Utility {
         "IFL Manager" => Utility::IflManager,
         "Color Clipboard" => Utility::ColorClipboard,
         "Shape Check" => Utility::ShapeCheck,
+        "Follow/Bank" => Utility::FollowBank,
         _ => Utility::None,
     }
 }
@@ -118,6 +120,83 @@ fn camera_match(ui: &mut egui::Ui, app: &mut LoomApp) {
             app.utility = Utility::None;
         }
     });
+}
+
+/// Follow/Bank's settings, kept while the session runs.
+#[derive(Debug, Clone, Copy)]
+pub struct FollowBankSettings {
+    pub bank: bool,
+    pub bank_amount: f32,
+    pub smoothness: f32,
+    pub allow_upside_down: bool,
+    /// Start / End: the active time segment until set.
+    pub range: Option<(i32, i32)>,
+    pub samples: u32,
+}
+
+impl Default for FollowBankSettings {
+    /// Bank Amount and Smoothness as the Path constraint's; Samples is this
+    /// build's (the reference gives no defaults on the utility's page).
+    fn default() -> Self {
+        Self { bank: false, bank_amount: 0.5, smoothness: 0.5, allow_upside_down: false, range: None, samples: 10 }
+    }
+}
+
+/// The Follow/Bank utility: Selected Object, Apply Follow, Follow Options
+/// (Bank, Bank Amount, Smoothness, Allow Upside Down), Samples (Start, End,
+/// Samples) and Close.
+fn follow_bank(ui: &mut egui::Ui, app: &mut LoomApp) {
+    let w = ui.available_width();
+    ui.label("Selected Object:");
+    let name = match app.state.selection.len() {
+        0 => String::new(),
+        1 => app.state.selection.iter().next().and_then(|id| app.state.scene.node(*id)).map_or(String::new(), |n| n.name.clone()),
+        _ => "Multiple Selected".to_owned(),
+    };
+    ui.label(name);
+    let fb = &mut app.follow_bank;
+    let (mut start, mut end) = fb.range.unwrap_or(app.state.frame_range);
+    let apply = ui.add_enabled(!app.state.selection.is_empty(), egui::Button::new("Apply Follow").min_size(egui::vec2(w, 22.0))).clicked();
+    ui.label("Follow Options");
+    ui.checkbox(&mut fb.bank, "Bank");
+    ui.add_enabled_ui(fb.bank, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Bank Amount:");
+            ui.add(crate::spinner::spin(&mut fb.bank_amount, ..).range(-100.0..=100.0).speed(0.01));
+        });
+        ui.horizontal(|ui| {
+            ui.label("Smoothness:");
+            ui.add(crate::spinner::spin(&mut fb.smoothness, ..).range(0.0..=1.0).speed(0.01));
+        });
+    });
+    ui.checkbox(&mut fb.allow_upside_down, "Allow Upside Down");
+    ui.label("Samples");
+    let mut range_changed = false;
+    ui.horizontal(|ui| {
+        ui.label("Start:");
+        range_changed |= ui.add(crate::spinner::spin(&mut start, ..).speed(1.0)).changed();
+    });
+    ui.horizontal(|ui| {
+        ui.label("End:");
+        range_changed |= ui.add(crate::spinner::spin(&mut end, ..).speed(1.0)).changed();
+    });
+    ui.horizontal(|ui| {
+        ui.label("Samples:");
+        ui.add(crate::spinner::spin(&mut fb.samples, ..).range(2..=10000));
+    });
+    if range_changed {
+        fb.range = Some((start, end));
+    }
+    let f = *fb;
+    if apply {
+        let r = app.dispatch(Command::FollowBank { bank: f.bank, bank_amount: f.bank_amount, smoothness: f.smoothness, allow_upside_down: f.allow_upside_down, start, end, samples: f.samples });
+        if let Err(e) = r {
+            app.last_error = Some(e);
+        }
+    }
+    if ui.add_sized([w, 22.0], egui::Button::new("Close")).clicked() {
+        app.utility = Utility::None;
+    }
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
@@ -238,6 +317,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
         Utility::LinkInheritance => rollout(ui, "Link Inheritance (Selected)", true, |ui| link_inheritance(ui, app)),
         Utility::ChannelInfo => rollout(ui, "Channel Info", true, |ui| channel_info(ui, app)),
         Utility::IflManager => rollout(ui, "IFL Manager", true, |ui| ifl_manager(ui, app)),
+        Utility::FollowBank => rollout(ui, "Follow/Bank Parameters", true, |ui| follow_bank(ui, app)),
         Utility::ColorClipboard => rollout(ui, "Color Clipboard", true, |ui| {
             color_board(ui, app, 0);
             let w = ui.available_width();
