@@ -345,7 +345,7 @@ fn preferences_show_vertices_as_dots_and_size() {
 
 /// Preferences > Viewports > Handle Size: a selected Bezier spline vertex's
 /// handle squares are 2 × Size + 1 pixels (7 at the default 3); Size 5 makes
-/// them 11, and a drag on the bigger square's edge still takes the handle.
+/// them 11.
 #[test]
 fn preferences_handle_size_sizes_spline_handles() {
     let mut h = Harness::new();
@@ -382,4 +382,45 @@ fn preferences_handle_size_sizes_spline_handles() {
     assert_eq!(h.app.state.prefs.handle_size, 5);
     assert_eq!(squares(&h, 11.0), n);
     assert_eq!(squares(&h, 7.0), 0);
+}
+
+/// Preferences > Viewports > Draw Links as Lines: Display Links draws the
+/// link with its diamond; with the preference on, a plain line.
+#[test]
+fn preferences_draw_links_as_lines() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1400.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    let a = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [40.0, 0.0, 0.0], size: [10.0; 3] });
+    let b = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::SetParent { id: b.0, parent: Some(a.0) });
+    h.app.panel_tab = crate::Tab::Display;
+    h.frames(2);
+    h.click_widget("Link Display");
+    h.click(h.find(Role::CheckBox, "Display Links").center());
+    assert!(h.app.state.scene.node(b).unwrap().display.display_links);
+    let diamonds = |h: &Harness| -> usize {
+        fn walk(s: &egui::Shape, n: &mut usize) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, n)),
+                egui::Shape::Path(p) if p.closed && p.points.len() == 4 && p.fill == egui::Color32::TRANSPARENT && (p.points[0].x - p.points[2].x).abs() < 0.01 && (p.points[0].y - p.points[2].y - -8.0).abs() < 0.01 => *n += 1,
+                _ => {}
+            }
+        }
+        let mut n = 0;
+        h.shapes.iter().for_each(|s| walk(&s.shape, &mut n));
+        n
+    };
+    h.frames(2);
+    let n = diamonds(&h);
+    assert!(n >= 1, "the link's diamond shows");
+    h.cmd(Command::Preferences);
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
+    h.click(h.text_rect("Viewports", win).unwrap().center());
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
+    h.click(h.text_rect("Draw Links as Lines", win).expect("the checkbox").center());
+    h.frames(2);
+    assert!(h.app.state.prefs.links_as_lines);
+    assert_eq!(diamonds(&h), 0, "plain lines");
 }

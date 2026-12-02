@@ -969,6 +969,9 @@ pub struct Prefs {
     pub vertex_size: u32,
     /// Preferences > Viewports > Handle Size: patch and spline vertex handles (2 to 7, default 3 as the reference says).
     pub handle_size: u32,
+    /// Preferences > Viewports > Draw Links as Lines: Display Links draws
+    /// plain lines, without the link shape (off: this build's default, the reference gives none).
+    pub links_as_lines: bool,
     /// Preferences > Viewports > Mouse Control: Zoom About Mouse Point (orthographic, perspective views).
     pub zoom_about_mouse_ortho: bool,
     pub zoom_about_mouse_persp: bool,
@@ -1108,6 +1111,7 @@ impl Default for Prefs {
             vertex_dots: true,
             vertex_size: 2,
             handle_size: 3,
+            links_as_lines: false,
             mask_to_safe_region: false,
             zoom_about_mouse_ortho: true,
             zoom_about_mouse_persp: false,
@@ -1226,6 +1230,7 @@ impl Prefs {
             "Show Vertices As Dots" => b(self.vertex_dots),
             "Vertex Size" => self.vertex_size as f64,
             "Handle Size" => self.handle_size as f64,
+            "Draw Links as Lines" => b(self.links_as_lines),
             "Zoom About Mouse Point Orthographic" => b(self.zoom_about_mouse_ortho),
             "Zoom About Mouse Point Perspective" => b(self.zoom_about_mouse_persp),
             "Right Click Menu over Selected Only" => b(self.right_click_selected_only),
@@ -1335,6 +1340,7 @@ impl Prefs {
             "Show Vertices As Dots" => self.vertex_dots = on,
             "Vertex Size" => self.vertex_size = v.round().clamp(2.0, 7.0) as u32,
             "Handle Size" => self.handle_size = v.round().clamp(2.0, 7.0) as u32,
+            "Draw Links as Lines" => self.links_as_lines = on,
             "Zoom About Mouse Point Orthographic" => self.zoom_about_mouse_ortho = on,
             "Zoom About Mouse Point Perspective" => self.zoom_about_mouse_persp = on,
             "Right Click Menu over Selected Only" => self.right_click_selected_only = on,

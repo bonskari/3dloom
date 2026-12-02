@@ -3597,7 +3597,7 @@ fn trajectory_hit(app: &LoomApp, view_proj: glam::Mat4, rect: egui::Rect, p: egu
 
 /// Link Display > Display Links: a link from each such visible object's
 /// pivot to its parent's pivot, in the object colour, with a diamond at the
-/// child end.
+/// child end (a plain line with Preferences > Draw Links as Lines).
 fn draw_links(painter: &egui::Painter, app: &LoomApp, view_proj: glam::Mat4, rect: egui::Rect) {
     let scene = &app.state.scene;
     for n in scene.nodes().filter(|n| n.display.display_links && app.state.is_visible(n)) {
@@ -3608,6 +3608,9 @@ fn draw_links(painter: &egui::Painter, app: &LoomApp, view_proj: glam::Mat4, rec
         let c = n.wire_color;
         let color = if app.state.selection.contains(&n.id) { egui::Color32::WHITE } else { egui::Color32::from_rgb(c[0], c[1], c[2]) };
         painter.line_segment([a, b], egui::Stroke::new(1.5_f32, color));
+        if app.state.prefs.links_as_lines {
+            continue;
+        }
         let d = 4.0;
         painter.add(egui::Shape::convex_polygon(vec![a + egui::vec2(0.0, -d), a + egui::vec2(d, 0.0), a + egui::vec2(0.0, d), a + egui::vec2(-d, 0.0)], egui::Color32::TRANSPARENT, egui::Stroke::new(1.0_f32, color)));
     }
