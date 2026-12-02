@@ -175,6 +175,7 @@ pub fn handles(c: &Command) -> bool {
             | C::GoToPreviousKey
             | C::DeleteKeys { .. }
             | C::MoveKeysInTime { .. }
+            | C::RescaleKeysInTime { .. }
             | C::CopyKeys { .. }
             | C::SetPlayback { .. }
             | C::SetActiveViewportOnly { .. }
@@ -371,6 +372,7 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             })
         }
         C::MoveKeysInTime { from, to, delta } => shift_keys(state, from, to, delta, false),
+        C::RescaleKeysInTime { frames, start, end } => rescale_keys(state, &frames, start, end),
         C::CopyKeys { from, to, delta } => shift_keys(state, from, to, delta, true),
         C::SetActiveViewportOnly { on } => {
             state.playback.active_viewport_only = on;
@@ -815,6 +817,39 @@ fn shift_keys(state: &mut AppState, from: i32, to: i32, delta: i32, copy: bool) 
                 }
                 for mut key in picked {
                     key.time += d;
+                    tr.keys.retain(|k| (k.time - key.time).abs() >= 1e-4);
+                    tr.keys.push(key);
+                }
+                tr.sort();
+            }
+        }
+    })
+}
+
+/// Spreads the selection's keys at `frames` from their first to their last
+/// frame over `start`..`end`, on whole frames (the track bar's Snap to Frames).
+fn rescale_keys(state: &mut AppState, frames: &[i32], start: i32, end: i32) -> Result<Value, String> {
+    let (Some(lo), Some(hi)) = (frames.iter().min().copied(), frames.iter().max().copied()) else { return Err("no keys selected".into()) };
+    let map = |t: f32| -> f32 {
+        if hi == lo {
+            return t + (start - lo) as f32;
+        }
+        (start as f32 + (t - lo as f32) * (end - start) as f32 / (hi - lo) as f32).round()
+    };
+    let picked = |t: f32| frames.iter().any(|f| (t - *f as f32).abs() < 0.5);
+    let allowed = track_bar_tracks(state);
+    edit_selection(state, "Scale Keys", |t| allowed.contains(&t.key()), |_, p| {
+        if let Some(k) = keyed(p) {
+            for tr in &mut k.tracks {
+                let moved: Vec<loom_scene::anim::Key> = tr.keys.iter().filter(|k| picked(k.time)).cloned().map(|mut k| {
+                    k.time = map(k.time);
+                    k
+                }).collect();
+                if moved.is_empty() {
+                    continue;
+                }
+                tr.keys.retain(|k| !picked(k.time));
+                for key in moved {
                     tr.keys.retain(|k| (k.time - key.time).abs() >= 1e-4);
                     tr.keys.push(key);
                 }

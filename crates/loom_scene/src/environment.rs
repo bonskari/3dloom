@@ -489,6 +489,12 @@ pub struct LensCurves {
     /// turn counter-clockwise from the right), as a fraction of Size. The
     /// reference's default: 1 all the way round.
     pub radial_size: Vec<[f32; 2]>,
+    /// Which points of each curve are Bezier points (the curve passes
+    /// through them smoothly) rather than corner points; index-aligned with
+    /// the points, missing entries are corners.
+    pub radial_falloff_bezier: Vec<bool>,
+    pub circular_falloff_bezier: Vec<bool>,
+    pub radial_size_bezier: Vec<bool>,
 }
 
 impl Default for LensCurves {
@@ -496,7 +502,7 @@ impl Default for LensCurves {
     /// swatches (white) and Mix (0) are this build's.
     fn default() -> Self {
         let fade = vec![[0.0, 1.0], [1.0, 0.0]];
-        Self { radial_falloff: fade.clone(), circular: [Vec3::ONE; 4], mix: 0.0, circular_falloff: fade, radial_size: vec![[0.0, 1.0], [1.0, 1.0]] }
+        Self { radial_falloff: fade.clone(), circular: [Vec3::ONE; 4], mix: 0.0, circular_falloff: fade, radial_size: vec![[0.0, 1.0], [1.0, 1.0]], radial_falloff_bezier: Vec::new(), circular_falloff_bezier: Vec::new(), radial_size_bezier: Vec::new() }
     }
 }
 
@@ -513,6 +519,45 @@ impl LensCurves {
                 let span = w[1][0] - w[0][0];
                 let k = if span > 1e-6 { (x - w[0][0]) / span } else { 1.0 };
                 return w[0][1] + (w[1][1] - w[0][1]) * k;
+            }
+        }
+        points.last().unwrap()[1]
+    }
+
+    /// The value of curve `points` at `x` with its Bezier points: a segment
+    /// with a Bezier end is a cubic whose slope there is the slope between
+    /// that point's neighbours (an end point's: its segment's); a corner
+    /// point keeps its segment's straight slope. Held past the ends.
+    pub fn at_curve(points: &[[f32; 2]], bezier: &[bool], x: f32) -> f32 {
+        let smooth = |i: usize| bezier.get(i).copied().unwrap_or(false);
+        let Some(first) = points.first() else { return 1.0 };
+        if x <= first[0] {
+            return first[1];
+        }
+        let slope = |a: [f32; 2], b: [f32; 2]| if (b[0] - a[0]).abs() > 1e-6 { (b[1] - a[1]) / (b[0] - a[0]) } else { 0.0 };
+        for i in 0..points.len().saturating_sub(1) {
+            let (p0, p1) = (points[i], points[i + 1]);
+            if x <= p1[0] {
+                let span = p1[0] - p0[0];
+                if span <= 1e-6 {
+                    return p1[1];
+                }
+                let k = (x - p0[0]) / span;
+                let straight = slope(p0, p1);
+                if !smooth(i) && !smooth(i + 1) {
+                    return p0[1] + (p1[1] - p0[1]) * k;
+                }
+                let tangent = |j: usize| -> f32 {
+                    if !smooth(j) {
+                        return straight;
+                    }
+                    let a = points[j.saturating_sub(1)];
+                    let b = points[(j + 1).min(points.len() - 1)];
+                    slope(a, b)
+                };
+                let (m0, m1) = (tangent(i) * span, tangent(i + 1) * span);
+                let (k2, k3) = (k * k, k * k * k);
+                return (2.0 * k3 - 3.0 * k2 + 1.0) * p0[1] + (k3 - 2.0 * k2 + k) * m0 + (-2.0 * k3 + 3.0 * k2) * p1[1] + (k3 - k2) * m1;
             }
         }
         points.last().unwrap()[1]

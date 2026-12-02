@@ -1830,6 +1830,7 @@ impl LoomApp {
         dialogs::display_floater::show(ctx, self);
         dialogs::selection_floater::show(ctx, self);
         isolation_warning(ctx, self);
+        command_panel::utilities::batch_optimization_dialog(ctx, self);
         self.grab_viewport(ctx);
         self.freeze_inactive_views(ctx);
         menubar::help_windows(ctx, self);

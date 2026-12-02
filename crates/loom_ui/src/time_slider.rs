@@ -29,6 +29,9 @@ pub struct TrackBarState {
     pub segment_drag: Option<(egui::PointerButton, (i32, i32), f32)>,
     /// The pointer is over the track bar (Delete removes its selected keys).
     pub hovered: bool,
+    /// A selection range bar drag: the part grabbed (0 start, 1 end, 2 the
+    /// whole bar), the selected frames' first and last and the frame it started on.
+    pub range_drag: Option<(u8, (i32, i32), f32)>,
 }
 
 /// Create Key: copy the pose at Source Time to keys at Destination Time.
@@ -193,11 +196,58 @@ fn create_key_dialog(ctx: &egui::Context, app: &mut LoomApp) {
     app.track_bar.create_key = (open && !done).then_some(d);
 }
 
+/// Configure > Show Selection Range: with two or more keys selected, a bar
+/// from the first to the last; dragging an end scales the keys about the
+/// other end, dragging the middle moves them; the release is one command.
+fn selection_range(ui: &mut egui::Ui, app: &mut LoomApp, tb: &mut TrackBarState, bar: egui::Rect, x_of: impl Fn(f32) -> f32, f_of: impl Fn(f32) -> f32) {
+    let painter = ui.painter_at(bar);
+    let resp = ui.interact(bar, ui.id().with("track_bar_range"), egui::Sense::click_and_drag());
+    if tb.selected.len() < 2 {
+        tb.range_drag = None;
+        return;
+    }
+    let lo = *tb.selected.iter().min().unwrap_or(&0);
+    let hi = *tb.selected.iter().max().unwrap_or(&0);
+    if resp.drag_started() {
+        if let Some(p) = resp.interact_pointer_pos() {
+            let (xl, xh) = (x_of(lo as f32), x_of(hi as f32));
+            let part = if (p.x - xl).abs() <= 5.0 { 0 } else if (p.x - xh).abs() <= 5.0 { 1 } else if p.x > xl && p.x < xh { 2 } else { 3 };
+            tb.range_drag = (part < 3).then_some((part, (lo, hi), f_of(p.x)));
+        }
+    }
+    // The span shown: as dragged so far.
+    let span = |tb: &TrackBarState| -> (i32, i32) {
+        let (Some((part, (a, b), from)), Some(p)) = (tb.range_drag, resp.interact_pointer_pos()) else { return (lo, hi) };
+        let d = (f_of(p.x) - from).round() as i32;
+        match part {
+            0 => ((a + d).min(b - 1), b),
+            1 => (a, (b + d).max(a + 1)),
+            _ => (a + d, b + d),
+        }
+    };
+    let (s, e) = span(tb);
+    let r = egui::Rect::from_x_y_ranges(x_of(s as f32) - 3.0..=x_of(e as f32) + 3.0, bar.y_range());
+    painter.rect_filled(r, 1.0, app.color("Selected Keys"));
+    for x in [r.min.x + 1.5, r.max.x - 1.5] {
+        painter.line_segment([egui::pos2(x, r.min.y), egui::pos2(x, r.max.y)], egui::Stroke::new(2.0_f32, egui::Color32::from_gray(30)));
+    }
+    if resp.drag_stopped() && tb.range_drag.take().is_some() && (s, e) != (lo, hi) {
+        let frames = tb.selected.clone();
+        run(app, Command::RescaleKeysInTime { frames: frames.clone(), start: s, end: e });
+        tb.selected = frames.iter().map(|f| (s as f32 + (*f - lo) as f32 * (e - s) as f32 / (hi - lo) as f32).round() as i32).collect();
+        tb.selected.dedup();
+    }
+}
+
 fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
     let (start, end) = app.state.frame_range;
     let frame = app.state.current_frame;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 16.0), egui::Sense::click_and_drag());
-    let painter = ui.painter_at(rect);
+    // Show Selection Range adds the selection range bar under the keys.
+    let range_on = app.state.track_bar_selection_range;
+    let (full, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), if range_on { 23.0 } else { 16.0 }), egui::Sense::hover());
+    let rect = egui::Rect::from_min_size(full.min, egui::vec2(full.width(), 16.0));
+    let resp = ui.interact(rect, ui.id().with("track_bar_keys"), egui::Sense::click_and_drag());
+    let painter = ui.painter_at(full);
     painter.rect_filled(rect, 0.0, egui::Color32::from_gray(45));
     let frames = (end - start).max(1) as f32;
     let x_of = |f: f32| rect.min.x + (f - start as f32) / frames * rect.width();
@@ -251,6 +301,9 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
         for (i, c) in bands.iter().enumerate() {
             painter.rect_filled(egui::Rect::from_min_size(egui::pos2(r.min.x, r.min.y + i as f32 * h), egui::vec2(r.width(), h)), 0.0, *c);
         }
+    }
+    if range_on {
+        selection_range(ui, app, &mut tb, egui::Rect::from_x_y_ranges(full.x_range(), rect.max.y + 1.0..=full.max.y), x_of, f_of);
     }
     let key_at = |x: f32| times.iter().copied().find(|t| (x_of(*t) - x).abs() < 4.0);
     if resp.clicked() {
@@ -427,6 +480,11 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
             let mut on = app.state.track_bar_frame_numbers;
             if ui.checkbox(&mut on, "Show Frame Numbers").clicked() {
                 run(app, Command::TrackBarShowFrameNumbersToggle);
+                ui.close_menu();
+            }
+            let mut on = app.state.track_bar_selection_range;
+            if ui.checkbox(&mut on, "Show Selection Range").clicked() {
+                run(app, Command::TrackBarShowSelectionRangeToggle);
                 ui.close_menu();
             }
         });

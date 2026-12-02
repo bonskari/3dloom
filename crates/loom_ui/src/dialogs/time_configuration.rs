@@ -120,21 +120,12 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
                     let _ = app.dispatch(Command::SetFrame { frame: f });
                 }
             });
-            // Re-scale Time: stretch every key from the active segment to a new one.
-            let id = egui::Id::new("rescale_time");
-            let (mut ns, mut ne) = ui.ctx().data_mut(|d| *d.get_temp_mut_or_insert_with(id, || (start, end)));
-            ui.horizontal(|ui| {
-                ui.label("Re-scale Time:");
-                ui.add(crate::spinner::spin(&mut ns, ..));
-                ui.add(crate::spinner::spin(&mut ne, ..));
-                if ui.button("Re-scale").clicked() {
-                    if let Err(e) = app.dispatch(Command::RescaleTime { start: ns, end: ne }) {
-                        app.state.status_prompt = e;
-                    }
-                }
-            });
-            ui.ctx().data_mut(|d| d.insert_temp(id, (ns, ne)));
+            // Re-scale Time opens its dialog: the active segment stretched to a new one.
+            if ui.button("Re-scale Time").clicked() {
+                ui.ctx().data_mut(|d| d.insert_temp(rescale_id(), (start, end)));
+            }
         });
+        rescale_time(ui.ctx(), app, (start, end));
         key_steps(ui, app);
         ui.horizontal(|ui| {
             if ui.button("OK").clicked() {
@@ -187,4 +178,52 @@ fn key_steps(ui: &mut egui::Ui, app: &mut LoomApp) {
             });
         });
     });
+}
+
+fn rescale_id() -> egui::Id {
+    egui::Id::new("rescale_time")
+}
+
+/// Time Configuration > Re-scale Time: the active segment (Current Start,
+/// End, Length) and the segment its keys are stretched or shrunk into (New
+/// Start, End and Length, which moves End); OK re-scales every key.
+fn rescale_time(ctx: &egui::Context, app: &mut LoomApp, (start, end): (i32, i32)) {
+    let Some((mut ns, mut ne)) = ctx.data(|d| d.get_temp::<(i32, i32)>(rescale_id())) else { return };
+    let mut close = false;
+    let mut open = true;
+    egui::Window::new("Re-scale Time").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+        ui.label(egui::RichText::new("Current:").strong());
+        ui.label(format!("Start: {start}    End: {end}    Length: {}", end - start));
+        ui.separator();
+        ui.label(egui::RichText::new("New:").strong());
+        egui::Grid::new("rescale_time_new").num_columns(2).show(ui, |ui| {
+            ui.label("Start:");
+            let len = ne - ns;
+            if ui.add(crate::spinner::spin(&mut ns, ..)).changed() {
+                ne = ns + len;
+            }
+            ui.end_row();
+            ui.label("End:");
+            ui.add(crate::spinner::spin(&mut ne, ns + 1..));
+            ui.end_row();
+            ui.label("Length:");
+            let mut l = ne - ns;
+            if ui.add(crate::spinner::spin(&mut l, 1..)).changed() {
+                ne = ns + l;
+            }
+            ui.end_row();
+        });
+        ui.horizontal(|ui| {
+            if ui.button("OK").clicked() {
+                if let Err(e) = app.dispatch(Command::RescaleTime { start: ns, end: ne }) {
+                    app.state.status_prompt = e;
+                }
+                close = true;
+            }
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+        });
+    });
+    ctx.data_mut(|d| if close || !open { d.remove::<(i32, i32)>(rescale_id()) } else { d.insert_temp(rescale_id(), (ns, ne)) });
 }

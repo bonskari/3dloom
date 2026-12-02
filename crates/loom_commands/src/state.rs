@@ -740,10 +740,10 @@ impl CoordSystem {
 }
 
 /// Every utility of the Utilities panel (More... lists them; Configure Button Sets places them).
-pub const UTILITIES: [&str; 16] = [
+pub const UTILITIES: [&str; 17] = [
     "Measure", "Rescale World Units", "Collapse", "Color Clipboard", "Reset XForm", "Assign Vertex Colors", "Link Inheritance (Selected)",
     "Channel Info", "UVW Remove", "Bitmap/Photometric Paths", "Panorama Exporter", "Camera Match", "Resource Collector", "IFL Manager", "Shape Check",
-    "Follow/Bank",
+    "Follow/Bank", "Batch ProOptimizer",
 ];
 
 fn one_u32() -> u32 {
@@ -2041,6 +2041,10 @@ pub struct AppState {
     pub show_all_sets_in_list: bool,
     /// Track bar Configure > Show Frame Numbers.
     pub track_bar_frame_numbers: bool,
+    /// Track bar > Configure > Show Selection Range (off: this build's default, the reference gives none).
+    pub track_bar_selection_range: bool,
+    /// Utilities > Batch ProOptimizer settings.
+    pub batch_optimize: crate::batch_optimize::BatchOptimizeSettings,
     /// Views > Show Dependencies.
     pub show_dependencies: bool,
     /// Views > Show Key Times.
@@ -2555,12 +2559,14 @@ impl AppState {
             walk: WalkThrough::default(),
             show_all_sets_in_list: false,
             track_bar_frame_numbers: true,
+            track_bar_selection_range: false,
+            batch_optimize: Default::default(),
             show_dependencies: false,
             show_key_times: false,
             show_ghosting: false,
             xview: crate::xview::XView::default(),
-            // Resource Collector, IFL Manager, Shape Check and Follow/Bank are under More... only.
-            utility_buttons: UTILITIES.iter().filter(|s| !matches!(**s, "Resource Collector" | "IFL Manager" | "Shape Check" | "Follow/Bank")).map(|s| (*s).to_owned()).collect(),
+            // Resource Collector, IFL Manager, Shape Check, Follow/Bank and Batch ProOptimizer are under More... only.
+            utility_buttons: UTILITIES.iter().filter(|s| !matches!(**s, "Resource Collector" | "IFL Manager" | "Shape Check" | "Follow/Bank" | "Batch ProOptimizer")).map(|s| (*s).to_owned()).collect(),
             show_vertices: false,
             show_statistics: false,
             isolation: None,

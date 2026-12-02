@@ -101,6 +101,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         c if crate::schematic::handles(&c) => crate::schematic::execute(state, c),
         c if crate::color_clipboard::handles(&c) => crate::color_clipboard::execute(state, c),
         c if crate::follow_bank::handles(&c) => crate::follow_bank::execute(state, c),
+        c if crate::batch_optimize::handles(&c) => crate::batch_optimize::execute(state, c),
         C::UnwrapUvwModifier => crate::unwrap::execute(state, cmd),
         c if c.group() == crate::Group::UnwrapUVW => crate::unwrap::execute(state, c),
         c if c.group() == crate::Group::Skin => crate::skin::execute(state, c),
@@ -1502,6 +1503,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             Ok(json!({ "buttons": state.utility_buttons }))
         }
         C::TrackBarShowFrameNumbersToggle => toggle(&mut state.track_bar_frame_numbers, "track_bar_frame_numbers"),
+        C::TrackBarShowSelectionRangeToggle => toggle(&mut state.track_bar_selection_range, "track_bar_selection_range"),
         C::ResetLayout => {
             state.splits = crate::viewport::LayoutSplits::default();
             Ok(json!({ "x": state.splits.x, "y": state.splits.y }))
@@ -2446,6 +2448,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             Ok(())
         }, None),
         C::CreateBoolean { operand_b, operation, move_operand } => compound_boolean(state, NodeId(operand_b), operation, move_operand),
+        C::CollapseSelected { output, collapse_to, boolean } => collapse_selected(state, output, collapse_to, boolean),
         C::PickOperandB => toggle_pick_mode(state, PickMode::BooleanOperandB),
         C::CreateProBoolean => {
             let id = state.selection.iter().next().copied().ok_or("select the base object first")?;
@@ -3948,6 +3951,83 @@ fn toggle_pick_mode(state: &mut AppState, mode: PickMode) -> Result<Value, Strin
 
 /// Boolean: the selected object A and the picked B (in A's space) become a
 /// Boolean compound; A's stack collapses into operand A.
+/// Utilities > Collapse > Collapse Selected (see the command's text).
+fn collapse_selected(state: &mut AppState, output: u32, collapse_to: u32, boolean: u32) -> Result<Value, String> {
+    let ids: Vec<NodeId> = state
+        .selection
+        .iter()
+        .copied()
+        .filter(|id| state.scene.node(*id).is_some_and(|n| !n.object.is_helper() && !matches!(n.object, ObjectKind::Camera { .. } | ObjectKind::Light(_) | ObjectKind::Group { .. })))
+        .collect();
+    if ids.is_empty() {
+        return Err("select geometry or shapes to collapse".into());
+    }
+    let keep = state.selection.clone();
+    state.undo.begin("Collapse Selected");
+    let r = (|| -> Result<Vec<NodeId>, String> {
+        let select = |state: &mut AppState, v: &[NodeId]| state.selection = v.iter().copied().collect();
+        if output == 0 {
+            // Modifier Stack Result: each object stays itself, as its collapsed stack.
+            let stacked: Vec<NodeId> = ids.iter().copied().filter(|id| state.scene.node(*id).is_some_and(|n| !n.modifiers.is_empty())).collect();
+            let bare = |state: &AppState, shape: bool| -> Vec<NodeId> {
+                ids.iter().copied().filter(|id| state.scene.node(*id).is_some_and(|n| n.modifiers.is_empty() && n.object.is_shape() == shape && if shape { n.object.spline().is_none() } else { !matches!(n.object, ObjectKind::EditablePoly(_) | ObjectKind::EditableMesh(_) | ObjectKind::EditablePatch(_)) })).collect()
+            };
+            let (shapes, meshes) = (bare(state, true), bare(state, false));
+            if !stacked.is_empty() {
+                select(state, &stacked);
+                crate::stack::execute(state, C::CollapseAll)?;
+            }
+            if !shapes.is_empty() {
+                select(state, &shapes);
+                execute(state, C::ConvertToEditableSpline)?;
+            }
+            if !meshes.is_empty() {
+                select(state, &meshes);
+                execute(state, C::ConvertToEditablePoly)?;
+            }
+            return Ok(ids.clone());
+        }
+        select(state, &ids);
+        crate::mesh_edit::execute(state, C::ConvertToEditableMesh)?;
+        let (first, rest) = (ids[0], &ids[1..]);
+        match collapse_to {
+            1 => {
+                for other in rest {
+                    select(state, &[first]);
+                    crate::poly_edit::execute(state, C::AttachNode { id: other.0 })?;
+                }
+                Ok(vec![first])
+            }
+            2 => {
+                let op = match boolean {
+                    0 => 0,
+                    1 => 1,
+                    _ => 2,
+                };
+                for other in rest {
+                    select(state, &[first]);
+                    compound_boolean(state, *other, op, true)?;
+                    select(state, &[first]);
+                    crate::mesh_edit::execute(state, C::ConvertToEditableMesh)?;
+                }
+                Ok(vec![first])
+            }
+            _ => Ok(ids.clone()),
+        }
+    })();
+    state.undo.end();
+    match r {
+        Ok(result) => {
+            state.selection = result.iter().copied().collect();
+            Ok(json!({ "ids": result.iter().map(|id| id.0).collect::<Vec<_>>() }))
+        }
+        Err(e) => {
+            state.selection = keep;
+            Err(e)
+        }
+    }
+}
+
 fn compound_boolean(state: &mut AppState, b: NodeId, operation: u32, move_operand: bool) -> Result<Value, String> {
     let id = state.selection.iter().next().copied().ok_or("select operand A first")?;
     if b == id {
@@ -4260,7 +4340,7 @@ fn backup_previous(state: &AppState, path: &std::path::Path) -> Result<(), Strin
     Ok(())
 }
 
-fn save_to(state: &AppState, path: &std::path::Path) -> Result<(), String> {
+pub(crate) fn save_to(state: &AppState, path: &std::path::Path) -> Result<(), String> {
     let doc = crate::file::Document {
         format: crate::file::FORMAT,
         app: format!("3dloom {}", env!("CARGO_PKG_VERSION")),

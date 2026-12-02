@@ -262,7 +262,7 @@ fn bright_centres(img: &RgbaImage, threshold: f32) -> Vec<([f32; 2], [f32; 3])> 
 /// Color weighted by the Radial Falloff curve, mixed by Mix with the
 /// Circular Color weighted across each quadrant by the Circular Falloff curve.
 fn lens_color(inner: [f32; 3], outer: [f32; 3], c: &LensCurves, t: f32, a: f32) -> [f32; 3] {
-    let w = LensCurves::at(&c.radial_falloff, t.clamp(0.0, 1.0));
+    let w = LensCurves::at_curve(&c.radial_falloff, &c.radial_falloff_bezier, t.clamp(0.0, 1.0));
     let radial = [0, 1, 2].map(|j| inner[j] * w + outer[j] * (1.0 - w));
     let mix = (c.mix / 100.0).clamp(0.0, 1.0);
     if mix <= 0.0 {
@@ -270,7 +270,7 @@ fn lens_color(inner: [f32; 3], outer: [f32; 3], c: &LensCurves, t: f32, a: f32) 
     }
     let q = a.rem_euclid(1.0) * 4.0;
     let k = (q.floor() as usize).min(3);
-    let w = LensCurves::at(&c.circular_falloff, q - k as f32);
+    let w = LensCurves::at_curve(&c.circular_falloff, &c.circular_falloff_bezier, q - k as f32);
     let (c0, c1) = (c.circular[k], c.circular[(k + 1) % 4]);
     [0, 1, 2].map(|j| radial[j] * (1.0 - mix) + (c0[j] * w + c1[j] * (1.0 - w)) * mix)
 }
@@ -283,12 +283,16 @@ fn angle_fraction(dx: f32, dy: f32) -> f32 {
 
 /// Radial Size at angle fraction `a` (never below 0).
 fn radial_size(c: &LensCurves, a: f32) -> f32 {
-    LensCurves::at(&c.radial_size, a.rem_euclid(1.0)).max(0.0)
+    LensCurves::at_curve(&c.radial_size, &c.radial_size_bezier, a.rem_euclid(1.0)).max(0.0)
 }
 
 /// The largest Radial Size anywhere round the element.
 fn radial_size_max(c: &LensCurves) -> f32 {
-    c.radial_size.iter().map(|p| p[1]).fold(if c.radial_size.is_empty() { 1.0 } else { 0.0 }, f32::max)
+    if c.radial_size.is_empty() {
+        return 1.0;
+    }
+    // Sampled: a Bezier point's curve can rise above its points.
+    (0..=256).map(|i| radial_size(c, i as f32 / 256.0)).chain(c.radial_size.iter().map(|p| p[1])).fold(0.0, f32::max)
 }
 
 /// Lens Effects Star / Streak (Image Centers): `qty` spokes from the centre

@@ -744,9 +744,8 @@ fn curves_rows(ui: &mut egui::Ui, app: &mut LoomApp, i: usize, element: &str, c:
 }
 
 /// The Radial Falloff / Circular Falloff / Radial Size dialog of the open
-/// lens curve, when it belongs to Lens Effects entry `i`: points dragged in
-/// the graph (Move), added (Insert) or removed (right-click); each finished
-/// edit is one Lens Element Curves command.
+/// lens curve, when it belongs to Lens Effects entry `i` (curve_graph::show_dialog);
+/// each finished edit is one Lens Element Curves command.
 fn curve_window(ctx: &egui::Context, app: &mut LoomApp, i: usize, g: &loom_scene::environment::Glow) {
     let Some((index, element, curve)) = ctx.data(|d| d.get_temp::<(usize, String, &'static str)>(curve_open_id())) else { return };
     if index != i {
@@ -760,16 +759,17 @@ fn curve_window(ctx: &egui::Context, app: &mut LoomApp, i: usize, g: &loom_scene
         "Manual" => &g.manual_secondary.curves,
         _ => &g.auto_secondary.curves,
     };
-    let (points, key) = match curve {
-        "Radial Falloff" => (&curves.radial_falloff, "radial_falloff"),
-        "Circular Falloff" => (&curves.circular_falloff, "circular_falloff"),
-        _ => (&curves.radial_size, "radial_size"),
+    let (points, bezier, key) = match curve {
+        "Radial Falloff" => (&curves.radial_falloff, &curves.radial_falloff_bezier, "radial_falloff"),
+        "Circular Falloff" => (&curves.circular_falloff, &curves.circular_falloff_bezier, "circular_falloff"),
+        _ => (&curves.radial_size, &curves.radial_size_bezier, "radial_size"),
     };
     let mut open = true;
     egui::Window::new(curve).id(egui::Id::new("lens_curve_window")).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
         ui.label(format!("{element} element"));
-        if let Some(pts) = crate::curve_graph::show(ui, &format!("lens_{curve}"), points) {
-            run(app, "Lens Element Curves", json!({ "index": i, "element": element, key: pts }));
+        if let Some((pts, flags)) = crate::curve_graph::show_dialog(ui, &format!("lens_{curve}"), points, bezier) {
+            let flags_key = format!("{key}_bezier");
+            run(app, "Lens Element Curves", json!({ "index": i, "element": element, key: pts, flags_key: flags }));
         }
     });
     if !open {

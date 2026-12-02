@@ -25,6 +25,7 @@ pub enum Utility {
     ColorClipboard,
     ShapeCheck,
     FollowBank,
+    BatchProOptimizer,
 }
 
 /// A utility by its name (the button label).
@@ -46,6 +47,7 @@ pub fn utility_named(name: &str) -> Utility {
         "Color Clipboard" => Utility::ColorClipboard,
         "Shape Check" => Utility::ShapeCheck,
         "Follow/Bank" => Utility::FollowBank,
+        "Batch ProOptimizer" => Utility::BatchProOptimizer,
         _ => Utility::None,
     }
 }
@@ -120,6 +122,258 @@ fn camera_match(ui: &mut egui::Ui, app: &mut LoomApp) {
             app.utility = Utility::None;
         }
     });
+}
+
+/// The Collapse utility: Selected Object, Collapse Selected, Output Type
+/// (Modifier Stack Result / Mesh), Collapse To (Multiple Objects / Single
+/// Object / Boolean: Union, Intersection, Subtraction) and Close. The
+/// choices last while the session runs; the reference gives no defaults,
+/// Mesh / Single Object / Union are this build's.
+fn collapse(ui: &mut egui::Ui, app: &mut LoomApp, has: bool) {
+    let id = egui::Id::new("collapse_utility");
+    let [mut output, mut to, mut op]: [u32; 3] = ui.data(|d| d.get_temp(id)).unwrap_or([1, 1, 0]);
+    ui.label("Selected Object:");
+    let n = app.state.selection.len();
+    let name = match n {
+        0 => String::new(),
+        1 => app.state.selection.iter().next().and_then(|i| app.state.scene.node(*i)).map(|n| n.name.clone()).unwrap_or_default(),
+        _ => format!("{n} Objects Selected."),
+    };
+    ui.label(egui::RichText::new(name).strong());
+    let w = ui.available_width();
+    if ui.add_enabled(has, egui::Button::new("Collapse Selected").min_size(egui::vec2(w, 22.0))).clicked() {
+        if let Err(e) = app.dispatch(Command::CollapseSelected { output, collapse_to: to, boolean: op }) {
+            app.state.status_prompt = e;
+        }
+    }
+    ui.label("Output Type");
+    ui.radio_value(&mut output, 0, "Modifier Stack Result");
+    ui.radio_value(&mut output, 1, "Mesh");
+    ui.add_enabled_ui(output == 1, |ui| {
+        ui.label("Collapse To");
+        ui.radio_value(&mut to, 0, "Multiple Objects");
+        ui.radio_value(&mut to, 1, "Single Object");
+        ui.radio_value(&mut to, 2, "Boolean");
+        ui.add_enabled_ui(to == 2, |ui| {
+            ui.indent("collapse_boolean", |ui| {
+                ui.radio_value(&mut op, 0, "Union");
+                ui.radio_value(&mut op, 1, "Intersection");
+                ui.radio_value(&mut op, 2, "Subtraction");
+            });
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(id, [output, to, op]));
+    if ui.add_sized([w, 22.0], egui::Button::new("Close")).clicked() {
+        app.utility = Utility::None;
+    }
+}
+
+/// Sets one Batch ProOptimizer option.
+fn batch_set(app: &mut LoomApp, name: &str, value: serde_json::Value) {
+    if let Err(e) = app.dispatch(Command::SetBatchOptimizeOption { name: name.into(), value }) {
+        app.state.status_prompt = e;
+    }
+}
+
+/// The Batch ProOptimizer rollout: Batch Optimization (opens its dialog)
+/// and the Options group's Apply Modifier.
+fn batch_pro_optimizer(ui: &mut egui::Ui, app: &mut LoomApp) {
+    let w = ui.available_width();
+    if ui.add_sized([w, 22.0], egui::Button::new("Batch Optimization")).clicked() {
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("batch_optimization_open"), true));
+    }
+    ui.label("Options");
+    let mut on = app.state.batch_optimize.apply_modifier;
+    if ui.checkbox(&mut on, "Apply Modifier").on_hover_text("On: the stack is applied, then collapsed; off: the base object is optimized").changed() {
+        batch_set(app, "apply_modifier", serde_json::json!(on));
+    }
+    if ui.add_sized([w, 22.0], egui::Button::new("Close")).clicked() {
+        app.utility = Utility::None;
+    }
+}
+
+/// The Batch Optimization dialog: Source Files, Optimization and Optimized
+/// Files panels, Start and Close.
+pub fn batch_optimization_dialog(ctx: &egui::Context, app: &mut LoomApp) {
+    use serde_json::json;
+    let open_id = egui::Id::new("batch_optimization_open");
+    let mut open: bool = ctx.data(|d| d.get_temp(open_id)).unwrap_or(false);
+    if !open {
+        return;
+    }
+    let s = app.state.batch_optimize.clone();
+    let mut close = false;
+    egui::Window::new("Batch Optimization").open(&mut open).default_width(420.0).show(ctx, |ui| {
+        egui::CollapsingHeader::new("Source Files").default_open(true).show(ui, |ui| {
+            for src in ["File Selection", "Current Directory", "Selected Directory"] {
+                if ui.radio(s.source == src, src).clicked() {
+                    batch_set(app, "source", json!(src));
+                }
+                match src {
+                    "File Selection" => {
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            if ui.button("Select...").clicked() {
+                                if let Some(files) = rfd::FileDialog::new().set_title("Select Files to Optimize").add_filter("Scenes", &["loom", "max", "obj"]).set_directory(app.file_dir.clone()).pick_files() {
+                                    let files: Vec<String> = files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
+                                    batch_set(app, "files", json!(files));
+                                    batch_set(app, "source", json!("File Selection"));
+                                }
+                            }
+                            ui.label(format!("{} file(s)", s.files.len()));
+                        });
+                    }
+                    "Selected Directory" => {
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            let mut d = s.directory.clone();
+                            if ui.add(egui::TextEdit::singleline(&mut d).desired_width(240.0)).changed() {
+                                batch_set(app, "directory", json!(d));
+                            }
+                            if ui.button("Browse...").clicked() {
+                                if let Some(dir) = rfd::FileDialog::new().set_title("Directory to Optimize").set_directory(app.file_dir.clone()).pick_folder() {
+                                    batch_set(app, "directory", json!(dir.to_string_lossy()));
+                                    batch_set(app, "source", json!("Selected Directory"));
+                                }
+                            }
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            let mut sub = s.include_subdirectories;
+            if ui.add_enabled(s.source != "File Selection", egui::Checkbox::new(&mut sub, "Include Subdirectories")).changed() {
+                batch_set(app, "include_subdirectories", json!(sub));
+            }
+        });
+        egui::CollapsingHeader::new("Optimization").default_open(true).show(ui, |ui| {
+            ui.label("Optimization Level");
+            if ui.radio(!s.automatic, "Predefined Vertex %").clicked() {
+                batch_set(app, "automatic", json!(false));
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                // Five fields; an empty (0) one makes no file.
+                let mut v: Vec<f32> = (0..5).map(|k| s.predefined.get(k).copied().unwrap_or(0.0)).collect();
+                let mut changed = false;
+                for x in &mut v {
+                    changed |= ui.add(crate::spinner::spin(x, 0.0..=99.9).speed(0.5)).changed();
+                }
+                if changed {
+                    v.retain(|x| *x > 0.0);
+                    batch_set(app, "predefined", json!(v));
+                }
+            });
+            if ui.radio(s.automatic, "Automatic Vertex %").clicked() {
+                batch_set(app, "automatic", json!(true));
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                let mut n = s.automatic_count;
+                if ui.add_enabled(s.automatic, crate::spinner::spin(&mut n, 1..=99)).changed() {
+                    batch_set(app, "automatic_count", json!(n));
+                }
+            });
+            ui.label("Optimization Options");
+            let mut hidden = s.optimize_hidden;
+            if ui.checkbox(&mut hidden, "Optimize Hidden Objects").changed() {
+                batch_set(app, "optimize_hidden", json!(hidden));
+            }
+            ui.horizontal(|ui| {
+                let mut m = s.merge_vertices;
+                if ui.checkbox(&mut m, "Merge Vertices").changed() {
+                    batch_set(app, "merge_vertices", json!(m));
+                }
+                ui.label("Threshold:");
+                let mut t = s.merge_threshold;
+                if ui.add_enabled(s.merge_vertices, crate::spinner::spin(&mut t, 0.0..).speed(0.01)).changed() {
+                    batch_set(app, "merge_threshold", json!(t));
+                }
+            });
+        });
+        egui::CollapsingHeader::new("Optimized Files").default_open(true).show(ui, |ui| {
+            ui.label("File Names");
+            if ui.radio(!s.number_by_level, "Number by order of creation").clicked() {
+                batch_set(app, "number_by_level", json!(false));
+            }
+            if ui.radio(s.number_by_level, "Number by optimization level").clicked() {
+                batch_set(app, "number_by_level", json!(true));
+            }
+            let mut ar = s.auto_rename;
+            if ui.checkbox(&mut ar, "Auto rename duplicate files").changed() {
+                batch_set(app, "auto_rename", json!(ar));
+            }
+            for (label, key, v) in [("Prefix to add to the name:", "prefix", &s.prefix), ("Suffix to add to the name:", "suffix", &s.suffix)] {
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    let mut t = v.clone();
+                    if ui.add(egui::TextEdit::singleline(&mut t).desired_width(120.0)).changed() {
+                        batch_set(app, key, json!(t));
+                    }
+                });
+            }
+            ui.label("Optimized Files Directory");
+            for (label, v) in [("In the same directory as the source files", "Same Directory"), ("In a subdirectory of the source files", "Subdirectory"), ("In the selected directory", "Selected Directory")] {
+                if ui.radio(s.output == v, label).clicked() {
+                    batch_set(app, "output", json!(v));
+                }
+            }
+            ui.horizontal(|ui| {
+                let mut d = s.output_directory.clone();
+                if ui.add_enabled(s.output != "Same Directory", egui::TextEdit::singleline(&mut d).desired_width(240.0)).changed() {
+                    batch_set(app, "output_directory", json!(d));
+                }
+                if ui.add_enabled(s.output == "Selected Directory", egui::Button::new("Browse...")).clicked() {
+                    if let Some(dir) = rfd::FileDialog::new().set_title("Optimized Files Directory").set_directory(app.file_dir.clone()).pick_folder() {
+                        batch_set(app, "output_directory", json!(dir.to_string_lossy()));
+                    }
+                }
+            });
+            let mut rt = s.recreate_tree || s.output == "Subdirectory";
+            if ui.add_enabled(s.output == "Selected Directory" && s.include_subdirectories, egui::Checkbox::new(&mut rt, "Re-create directory tree")).changed() {
+                batch_set(app, "recreate_tree", json!(rt));
+            }
+            ui.label("Optimized Files Format");
+            if ui.radio(!s.convert, "Keep source file format if possible, otherwise convert to selected format").clicked() {
+                batch_set(app, "convert", json!(false));
+            }
+            if ui.radio(s.convert, "Convert to the selected format").clicked() {
+                batch_set(app, "convert", json!(true));
+            }
+            egui::ComboBox::from_id_salt("batch_optimize_format").selected_text(if s.format == "obj" { "Wavefront (*.obj)" } else { "3dLoom (*.loom)" }).show_ui(ui, |ui| {
+                for (label, v) in [("3dLoom (*.loom)", "loom"), ("Wavefront (*.obj)", "obj")] {
+                    if ui.selectable_label(s.format == v, label).clicked() {
+                        batch_set(app, "format", json!(v));
+                    }
+                }
+            });
+            ui.label("Other Settings");
+            ui.horizontal(|ui| {
+                ui.label("Log filename:");
+                let mut t = s.log_file.clone();
+                if ui.add(egui::TextEdit::singleline(&mut t).desired_width(200.0)).changed() {
+                    batch_set(app, "log_file", json!(t));
+                }
+            });
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button("Start").clicked() {
+                match app.dispatch(Command::RunBatchOptimization) {
+                    Ok(r) => {
+                        let n = r["written"].as_array().map(|a| a.len()).unwrap_or(0);
+                        let failed = r["failed"].as_array().map(|a| a.len()).unwrap_or(0);
+                        app.state.status_prompt = format!("Batch ProOptimizer: {n} file(s) written, {failed} failed");
+                    }
+                    Err(e) => app.state.status_prompt = e,
+                }
+            }
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+    });
+    ctx.data_mut(|d| d.insert_temp(open_id, open && !close));
 }
 
 /// Follow/Bank's settings, kept while the session runs.
@@ -306,18 +560,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
                 let _ = app.dispatch(Command::RescaleWorldUnits { factor: app.rescale_factor, selection: Some(app.rescale_selection) });
             }
         }),
-        Utility::Collapse => rollout(ui, "Collapse", true, |ui| {
-            ui.add_enabled_ui(has, |ui| {
-                if ui.button("Collapse Selected").clicked() {
-                    let _ = app.dispatch(Command::ConvertToEditablePoly);
-                }
-            });
-        }),
+        Utility::Collapse => rollout(ui, "Collapse", true, |ui| collapse(ui, app, has)),
         Utility::AssignVertexColors => rollout(ui, "Assign Vertex Colors", true, |ui| assign_vertex_colors(ui, app, false)),
         Utility::LinkInheritance => rollout(ui, "Link Inheritance (Selected)", true, |ui| link_inheritance(ui, app)),
         Utility::ChannelInfo => rollout(ui, "Channel Info", true, |ui| channel_info(ui, app)),
         Utility::IflManager => rollout(ui, "IFL Manager", true, |ui| ifl_manager(ui, app)),
         Utility::FollowBank => rollout(ui, "Follow/Bank Parameters", true, |ui| follow_bank(ui, app)),
+        Utility::BatchProOptimizer => rollout(ui, "Batch ProOptimizer", true, |ui| batch_pro_optimizer(ui, app)),
         Utility::ColorClipboard => rollout(ui, "Color Clipboard", true, |ui| {
             color_board(ui, app, 0);
             let w = ui.available_width();

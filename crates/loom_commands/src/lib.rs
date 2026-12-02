@@ -66,6 +66,7 @@ pub mod vertex_paint;
 pub mod assign_vertex_colors;
 pub mod color_clipboard;
 pub mod follow_bank;
+pub mod batch_optimize;
 pub use spline::SplineSettings;
 pub use unwrap::{freeform_hit, FreeformHit};
 pub use state::{base_sub_levels, CompoundSettings};

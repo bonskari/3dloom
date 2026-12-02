@@ -44,9 +44,9 @@ fn lens_ring_size_curve_dialog_adds_a_point() {
     h.frames(4);
     let cw = window_rect(&h, egui::Id::new("lens_curve_window"));
     assert!(h.text_rect("Radial Size", cw).is_some(), "the Radial Size dialog");
-    click_text(&mut h, "Insert", cw, 0.0);
-    let insert = h.text_rect("Insert", cw).unwrap();
-    // The graph is under the Move / Insert row.
+    click_text(&mut h, "Add Corner Point", cw, 0.0);
+    let insert = h.text_rect("Add Corner Point", cw).unwrap();
+    // The graph is under the toolbar row.
     h.click(egui::pos2(insert.left() + 20.0, insert.bottom() + 40.0));
     h.frames(2);
     let EffectKind::Glow(g) = &h.app.state.scene.environment.effects[0].kind else { panic!("Lens Effects") };
