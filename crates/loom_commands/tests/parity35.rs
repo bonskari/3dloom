@@ -174,6 +174,6 @@ fn pseudo_color_exposure_parameters() {
     assert_eq!((p.min.get(), p.max.get()), (5.0, 500.0));
     assert!(execute(&mut s, Command::PseudoColorParameters { luminance: None, grayscale: None, linear: None, min: Some(600.0), max: None }).is_err());
     assert_eq!(s.scene.environment.exposure.pseudo.min.get(), 5.0, "a refused change keeps the old values");
-    ok(&mut s, "Undo", json!({}));
+    execute(&mut s, Command::UndoSceneOperation).unwrap();
     assert!(!s.scene.environment.exposure.pseudo.luminance);
 }
