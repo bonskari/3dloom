@@ -131,6 +131,7 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
                 Some("Noise") => Dialog::NoiseController,
                 Some("Spring") => Dialog::SpringController,
                 Some("Audio") => Dialog::AudioController,
+                Some("List") => Dialog::ListController,
                 _ => return Err(format!("{track}'s controller has no properties dialog")),
             };
             open(state, id, track, d)

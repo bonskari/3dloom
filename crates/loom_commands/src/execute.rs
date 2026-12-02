@@ -5666,8 +5666,8 @@ fn frozen_list(frozen: glam::Vec3, zero_name: &str, frozen_name: &str) -> loom_s
     use loom_scene::param::{Controller, ListItem};
     loom_scene::Param {
         controller: Controller::List(vec![
-            ListItem { name: zero_name.into(), weight: loom_scene::Param::new(100.0), controller: Controller::Constant(glam::Vec3::ZERO) },
-            ListItem { name: frozen_name.into(), weight: loom_scene::Param::new(100.0), controller: Controller::Constant(frozen) },
+            ListItem { name: zero_name.into(), weight: loom_scene::Param::new(100.0), controller: Controller::Constant(glam::Vec3::ZERO), active: false },
+            ListItem { name: frozen_name.into(), weight: loom_scene::Param::new(100.0), controller: Controller::Constant(frozen), active: false },
         ]),
     }
 }

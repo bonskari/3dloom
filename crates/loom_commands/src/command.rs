@@ -1815,7 +1815,7 @@ commands! {
     AssignController => "Assign Track Controller", Loom, "Assign Controller on one track (`track` = its name, e.g. \"Position\", \"Height\", \"Bend / Angle\"): Position XYZ, Bezier / TCB / Linear / Noise Position, Position List, Path / Position Constraint, Attachment; Euler XYZ, TCB Rotation, LookAt / Orientation Constraint…; Bezier / TCB / Linear / Noise Float, Float List." { id: u64, track: String, controller: String };
     CreateRingArray => "Create Ring Array", Loom, "Create > Systems > Ring Array: a Dummy at `position` with four boxes evenly spaced on a ring of `radius` around it (each box's position controller keeps it on the ring)." { position: [f32; 3], radius: f32 };
     SetRingArray => "Set Ring Array", Loom, "Ring Array (Motion panel of a box, or the dummy): Radius, Amplitude, Cycles, Phase (animatable with Auto Key) or Number (boxes added / removed)." { id: u64, name: String, value: f64 };
-    ControllerProperties => "Controller Properties", Loom, "Open the properties dialog of a track's Expression, Noise, Spring or Audio controller." { id: u64, track: String };
+    ControllerProperties => "Controller Properties", Loom, "Open the properties dialog of a track's Expression, Noise, Spring, Audio or List controller." { id: u64, track: String };
     ExpressionCreateVariable => "Expression Create Variable", Loom, "Expression controller > Create: a scalar (or `vector`) variable named `name`." { id: u64, track: String, name: String, vector: bool };
     ExpressionDeleteVariable => "Expression Delete Variable", Loom, "Expression controller > Delete: remove variable `name`." { id: u64, track: String, name: String };
     ExpressionRenameVariable => "Expression Rename Variable", Loom, "Expression controller > Rename: variable `name` becomes `new_name`." { id: u64, track: String, name: String, new_name: String };
@@ -1836,7 +1836,10 @@ commands! {
     AudioSoundDialog => "Audio Sound Dialog", Loom, "Audio controller > Choose Sound: pick the WAV file.";
     ListAddController => "List Add Controller", Loom, "List controller: add a controller of type `controller` to the Available slot." { id: u64, track: String, controller: String };
     ListSetWeight => "List Set Weight", Loom, "List controller: an entry's weight (percent)." { id: u64, track: String, index: u32, weight: f32 };
-    ListSetActive => "List Set Active", Loom, "List controller: Set Active — the entry edits go to." { id: u64, track: String, index: u32 };
+    ListSetActive => "List Set Active", Loom, "List controller: Set Active — the entry interactive edits go to (the list keeps its order)." { id: u64, track: String, index: u32 };
+    ListRenameController => "List Rename Controller", Loom, "List controller: the name field — rename entry `index`." { id: u64, track: String, index: u32, name: String };
+    ListCutController => "List Cut Controller", Loom, "List controller > Cut: take entry `index` out into the controller clipboard (the last entry stays)." { id: u64, track: String, index: u32 };
+    ListPasteController => "List Paste Controller", Loom, "List controller > Paste: the cut entry goes in above entry `index`; the clipboard is empty after." { id: u64, track: String, index: u32 };
     ListDeleteController => "List Delete Controller", Loom, "List controller: delete an entry (the last one stays)." { id: u64, track: String, index: u32 };
     PathConstraint => "Path Constraint", Loom, "Animation > Constraints > Path Constraint: the selection follows the shape `target` (% Along Path keyed 0 → 100 over the active segment; another path adds a weighted target)." { target: u64 };
     PositionConstraint => "Position Constraint", Loom, "Animation > Constraints > Position Constraint: add `target` (weight 50) to the selection's position targets." { target: u64 };

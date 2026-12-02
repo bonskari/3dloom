@@ -1483,7 +1483,7 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             }
             // A parametric controller opens its own dialog.
             if let Some(t) = highlighted_tracks(state).into_iter().next() {
-                if matches!(crate::ctl_props::controller_kind(state, t.node, &t.name).as_deref(), Some("Expression" | "Noise" | "Spring" | "Audio")) {
+                if matches!(crate::ctl_props::controller_kind(state, t.node, &t.name).as_deref(), Some("Expression" | "Noise" | "Spring" | "Audio" | "List")) {
                     return crate::ctl_props::execute(state, C::ControllerProperties { id: t.node.0, track: t.name });
                 }
                 if tracks::read(&state.scene, &t).and_then(|p| p.keys().map(|k| k.smooth)).unwrap_or(false) {

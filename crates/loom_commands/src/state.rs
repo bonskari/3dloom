@@ -2357,6 +2357,9 @@ pub struct AppState {
     pub saved_track_views: Vec<crate::track_view::TrackViewState>,
     /// Animation Layers > Copy Animation Layer.
     pub anim_layer_clipboard: Option<loom_scene::anim_layers::AnimLayer>,
+    /// List controller > Cut: the cut entry (its track's value type and the
+    /// entry), until Paste or the List dialog closes.
+    pub list_clipboard: Option<(loom_scene::param::ParamType, serde_json::Value)>,
     /// Reaction Manager > Create Mode.
     /// The node and track the open controller dialog (Expression, Noise,
     /// Spring, Audio) edits.
@@ -2782,6 +2785,7 @@ impl AppState {
             track_view: Default::default(),
             saved_track_views: Vec::new(),
             anim_layer_clipboard: None,
+            list_clipboard: None,
             ctl_track: None,
             reaction_create_mode: false,
             collector_multiple_edits: false,

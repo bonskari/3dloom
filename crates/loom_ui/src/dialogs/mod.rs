@@ -272,6 +272,7 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp) {
         Dialog::NoiseController => controller_dialogs::noise(ctx, app, &mut open),
         Dialog::SpringController => controller_dialogs::spring(ctx, app, &mut open),
         Dialog::AudioController => controller_dialogs::audio(ctx, app, &mut open),
+        Dialog::ListController => controller_dialogs::list(ctx, app, &mut open),
         Dialog::ExpressionFile { .. } | Dialog::AudioSoundFile => file_dialog::show(ctx, app, dialog, &mut open),
         Dialog::KeyInfo => track_view_dialogs::key_info(ctx, app, &mut open),
         Dialog::TrackViewFilters => track_view_dialogs::filters(ctx, app, &mut open),

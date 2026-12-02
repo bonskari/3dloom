@@ -18,6 +18,9 @@ pub fn handles(c: &Command) -> bool {
             | C::ListAddController { .. }
             | C::ListSetWeight { .. }
             | C::ListSetActive { .. }
+            | C::ListRenameController { .. }
+            | C::ListCutController { .. }
+            | C::ListPasteController { .. }
             | C::ListDeleteController { .. }
             | C::PathConstraint { .. }
             | C::PositionConstraint { .. }
@@ -192,14 +195,63 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             it["weight"] = serde_json::to_value(&w).map_err(|e| e.to_string())?;
             Ok(())
         }),
+        // The order (evaluation, top to bottom) stays; the arrow moves.
         C::ListSetActive { id, track, index } => list_edit(state, NodeId(id), &track, "List Set Active", move |items| {
             if index as usize >= items.len() {
                 return Err("no such list entry".into());
             }
-            let it = items.remove(index as usize);
-            items.insert(0, it);
+            for (i, it) in items.iter_mut().enumerate() {
+                match it.as_object_mut() {
+                    Some(o) if i == index as usize => {
+                        o.insert("active".into(), json!(true));
+                    }
+                    Some(o) => {
+                        o.remove("active");
+                    }
+                    None => {}
+                }
+            }
             Ok(())
         }),
+        C::ListRenameController { id, track, index, name } => list_edit(state, NodeId(id), &track, "List Rename Controller", move |items| {
+            let it = items.get_mut(index as usize).ok_or("no such list entry")?;
+            it["name"] = json!(name);
+            Ok(())
+        }),
+        C::ListCutController { id, track, index } => {
+            let t = find_track(state, NodeId(id), &track)?;
+            let mut cut = None;
+            let r = list_edit(state, NodeId(id), &track, "List Cut Controller", |items| {
+                if items.len() <= 1 {
+                    return Err("a List keeps at least one entry".into());
+                }
+                if index as usize >= items.len() {
+                    return Err("no such list entry".into());
+                }
+                let mut it = items.remove(index as usize);
+                if let Some(o) = it.as_object_mut() {
+                    o.remove("active");
+                }
+                cut = Some(it);
+                Ok(())
+            })?;
+            state.list_clipboard = cut.map(|c| (t.ty, c));
+            Ok(r)
+        }
+        C::ListPasteController { id, track, index } => {
+            let t = find_track(state, NodeId(id), &track)?;
+            let (ty, entry) = state.list_clipboard.clone().ok_or("the controller clipboard is empty")?;
+            if ty != t.ty {
+                return Err(format!("the cut controller does not fit {}", t.name));
+            }
+            let r = list_edit(state, NodeId(id), &track, "List Paste Controller", move |items| {
+                // Above the selected entry.
+                items.insert((index as usize).min(items.len()), entry.clone());
+                Ok(())
+            })?;
+            state.list_clipboard = None;
+            Ok(r)
+        }
         C::ListDeleteController { id, track, index } => list_edit(state, NodeId(id), &track, "List Delete Controller", move |items| {
             if items.len() <= 1 {
                 return Err("a List keeps at least one entry".into());
@@ -403,7 +455,7 @@ fn targets_mut(c: &mut Constraints, rotation: bool) -> Option<&mut Vec<Target>> 
     }
 }
 
-fn list_edit(state: &mut AppState, id: NodeId, track: &str, label: &str, f: impl Fn(&mut Vec<Value>) -> Result<(), String>) -> Result<Value, String> {
+fn list_edit(state: &mut AppState, id: NodeId, track: &str, label: &str, f: impl FnOnce(&mut Vec<Value>) -> Result<(), String>) -> Result<Value, String> {
     let t = find_track(state, id, track)?;
     let cur = tracks::read(&state.scene, &t).ok_or("no such track")?;
     let mut c = cur.controller_json();

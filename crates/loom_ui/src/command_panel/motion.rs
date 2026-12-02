@@ -77,9 +77,9 @@ fn parameters(ui: &mut egui::Ui, app: &mut LoomApp, id: NodeId) {
                 app.state.track_view.highlighted = vec![format!("{}:{}", id.0, TRACKS[track])];
                 run(app, Command::AssignControllerTrackView);
             }
-            // Expression, Noise, Spring and Audio controllers have a dialog.
+            // Expression, Noise, Spring, Audio and List controllers have a dialog.
             let kind = loom_commands::ctl_props::controller_kind(&app.state, id, TRACKS[track]);
-            if ui.add_enabled(matches!(kind.as_deref(), Some("Expression" | "Noise" | "Spring" | "Audio")), egui::Button::new("Properties...")).clicked() {
+            if ui.add_enabled(matches!(kind.as_deref(), Some("Expression" | "Noise" | "Spring" | "Audio" | "List")), egui::Button::new("Properties...")).clicked() {
                 run(app, Command::ControllerProperties { id: id.0, track: TRACKS[track].into() });
             }
         });

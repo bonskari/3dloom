@@ -450,7 +450,7 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
             .selection
             .iter()
             .flat_map(|id| loom_scene::tracks::list_tracks(&app.state.scene, *id))
-            .filter(|t| matches!(loom_commands::ctl_props::controller_kind(&app.state, t.node, &t.name).as_deref(), Some("Expression" | "Noise" | "Spring" | "Audio")))
+            .filter(|t| matches!(loom_commands::ctl_props::controller_kind(&app.state, t.node, &t.name).as_deref(), Some("Expression" | "Noise" | "Spring" | "Audio" | "List")))
             .collect();
         ui.menu_button("Controller Properties", |ui| {
             if procedural.is_empty() {

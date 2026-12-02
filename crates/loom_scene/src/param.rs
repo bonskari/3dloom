@@ -305,6 +305,14 @@ pub struct ListItem<T> {
     #[serde(deserialize_with = "weight_de")]
     pub weight: Param<f32>,
     pub controller: Controller<T>,
+    /// Set Active: the entry interactive changes go to (none marked: the first).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active: bool,
+}
+
+/// A List's active entry (Set Active): the one marked, else the first.
+pub fn list_active<T>(items: &[ListItem<T>]) -> usize {
+    items.iter().position(|i| i.active).unwrap_or(0)
 }
 
 /// A List entry's weight: a plain number (older files) or an animatable parameter.
@@ -327,7 +335,7 @@ pub fn list_weight(v: &serde_json::Value) -> Param<f32> {
 }
 
 /// Which keys of a List controller the track bar reaches: with
-/// `active_only` only the active entry's (the first), with `hide_weights`
+/// `active_only` only the active entry's, with `hide_weights`
 /// not the entries' weight keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ListReach {
@@ -407,9 +415,10 @@ impl<T: Animatable> Controller<T> {
         match self {
             Controller::Keys(k) => out.push(k),
             Controller::List(items) => {
+                let active = list_active(items);
                 for (i, it) in items.iter().enumerate() {
-                    if reach.active_only && i > 0 {
-                        break;
+                    if reach.active_only && i != active {
+                        continue;
                     }
                     it.controller.keyed_sets(reach, out);
                     if !reach.hide_weights {
@@ -426,9 +435,10 @@ impl<T: Animatable> Controller<T> {
         match self {
             Controller::Keys(k) => f(k),
             Controller::List(items) => {
+                let active = list_active(items);
                 for (i, it) in items.iter_mut().enumerate() {
-                    if reach.active_only && i > 0 {
-                        break;
+                    if reach.active_only && i != active {
+                        continue;
                     }
                     it.controller.keyed_sets_mut(reach, f);
                     if !reach.hide_weights {
@@ -516,15 +526,16 @@ impl<T: Animatable> Controller<T> {
             Controller::Noise(_) | Controller::Expression(_) | Controller::Audio(_) | Controller::Ring(_) => {}
             // Moving a spring-driven object moves its original motion.
             Controller::Spring(s) => s.inner.set_comps(nc, t, animate),
-            // A List sets its first weighted entry so the sum becomes the value.
+            // A List sets its active weighted entry so the sum becomes the value.
             Controller::List(items) => {
+                let active = list_active(items);
                 let mut others = vec![0.0; nc.len()];
-                for it in items.iter().skip(1) {
+                for (_, it) in items.iter().enumerate().filter(|(i, _)| *i != active) {
                     for (o, c) in others.iter_mut().zip(it.controller.comps_at(t)) {
                         *o += it.weight.get_at(t) / 100.0 * c;
                     }
                 }
-                if let Some(first) = items.first_mut().filter(|f| f.weight.get_at(t) != 0.0) {
+                if let Some(first) = items.get_mut(active).filter(|f| f.weight.get_at(t) != 0.0) {
                     let w = first.weight.get_at(t) / 100.0;
                     let target: Vec<f32> = nc.iter().zip(&others).map(|(v, o)| (v - o) / w).collect();
                     first.controller.set_comps(&target, t, animate);
@@ -550,8 +561,9 @@ impl<T: Animatable> Controller<T> {
                 }
             }
             Controller::List(items) => {
-                if let Some(first) = items.first_mut() {
-                    first.controller.key_comps(t, only);
+                let active = list_active(items);
+                if let Some(a) = items.get_mut(active) {
+                    a.controller.key_comps(t, only);
                 }
             }
             Controller::Spring(s) => s.inner.key_comps(t, only),

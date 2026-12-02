@@ -1,6 +1,6 @@
 //! Controller property dialogs: Expression Controller (with its Track View
 //! Pick, constant, Function List and Debug windows), Noise Controller,
-//! Spring and Audio Controller. Every control dispatches a command on the
+//! Spring, Audio and List Controller. Every control dispatches a command on the
 //! track `AppState::ctl_track` names.
 
 use crate::LoomApp;
@@ -582,4 +582,70 @@ pub fn audio(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
             });
         });
     });
+}
+
+/// The List controller's dialog: the entries top to bottom (evaluation
+/// order) with an arrow at the active one, Set Active, Delete, Cut, Paste
+/// (above the selected entry), the selected entry's Weight and its name.
+pub fn list(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
+    let Some((id, track, title)) = target(app) else {
+        *open = false;
+        return;
+    };
+    let Ok((_, items)) = read_ctl::<Vec<serde_json::Value>>(&app.state, NodeId(id), &track, "List") else {
+        *open = false;
+        return;
+    };
+    let entries: Vec<(String, f32, bool)> = items
+        .iter()
+        .map(|i| (i["name"].as_str().unwrap_or_default().to_owned(), loom_scene::param::list_weight(&i["weight"]).get(), i["active"].as_bool().unwrap_or(false)))
+        .collect();
+    let active = entries.iter().position(|e| e.2).unwrap_or(0);
+    let key = format!("list_dialog_sel_{id}_{track}");
+    let mut sel: usize = mem(ctx, &key, || 0).min(entries.len().saturating_sub(1));
+    egui::Window::new(format!("List Controller : {title}")).id(egui::Id::new("List Controller")).open(open).resizable(false).show(ctx, |ui| {
+        egui::Grid::new("list_ctl_entries").num_columns(3).striped(true).show(ui, |ui| {
+            for (i, (name, weight, _)) in entries.iter().enumerate() {
+                ui.label(if i == active { "→" } else { "" });
+                if ui.selectable_label(sel == i, name).clicked() {
+                    sel = i;
+                }
+                ui.label(format!("{weight:.1}"));
+                ui.end_row();
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Set Active").clicked() {
+                run(app, Command::ListSetActive { id, track: track.clone(), index: sel as u32 });
+            }
+            if ui.add_enabled(entries.len() > 1, egui::Button::new("Delete")).clicked() {
+                run(app, Command::ListDeleteController { id, track: track.clone(), index: sel as u32 });
+            }
+            if ui.add_enabled(entries.len() > 1, egui::Button::new("Cut")).clicked() {
+                run(app, Command::ListCutController { id, track: track.clone(), index: sel as u32 });
+            }
+            if ui.add_enabled(app.state.list_clipboard.is_some(), egui::Button::new("Paste")).clicked() {
+                run(app, Command::ListPasteController { id, track: track.clone(), index: sel as u32 });
+            }
+        });
+        if let Some((name, weight, _)) = entries.get(sel) {
+            ui.horizontal(|ui| {
+                ui.label("Weight:");
+                let mut w = *weight;
+                if ui.add(crate::spinner::spin(&mut w, ..).speed(0.5)).changed() {
+                    run(app, Command::ListSetWeight { id, track: track.clone(), index: sel as u32, weight: w });
+                }
+            });
+            let mut text = name.clone();
+            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(200.0));
+            if r.changed() && !text.is_empty() {
+                run(app, Command::ListRenameController { id, track: track.clone(), index: sel as u32, name: text });
+            }
+        }
+    });
+    store(ctx, &key, sel);
+    // The controller clipboard lasts until the dialog closes.
+    if !*open {
+        app.state.list_clipboard = None;
+    }
 }

@@ -650,6 +650,8 @@ pub enum Dialog {
     NoiseController,
     SpringController,
     AudioController,
+    /// The List controller's list (Set Active, Delete, Cut, Paste, Weight, name).
+    ListController,
     /// Audio Controller > Choose Sound: the WAV file.
     AudioSoundFile,
     KeyInfo,

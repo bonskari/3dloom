@@ -89,7 +89,7 @@ fn track_bar_filter_list_controller_active_only_and_hide_weights() {
     h.cmd(Command::SetFrame { frame: 35 });
     h.cmd(Command::MoveSelection { delta: [0.0, 5.0, 0.0], system: None });
     h.cmd(Command::SetFrame { frame: 45 });
-    h.cmd(Command::ListSetWeight { id: id.0, track: "Position".into(), index: 1, weight: 50.0 });
+    h.cmd(Command::ListSetWeight { id: id.0, track: "Position".into(), index: 0, weight: 50.0 });
     h.cmd(Command::AutoKeyModeToggle);
     h.cmd(Command::SetFrame { frame: 0 });
     assert_eq!(bar_times(&h), vec![10.0, 20.0, 35.0, 45.0], "both entries' keys and the weight key");
@@ -164,4 +164,71 @@ fn track_bar_filter_parameter_collector_keys() {
     assert!(!h.app.state.track_bar_collector_keys);
     assert!(bar_times(&h).is_empty(), "A has no keys of its own");
     assert!(super::track_bar::key_xs(&h).is_empty());
+}
+
+/// The track bar's Controller Properties lists a Position List; its dialog
+/// shows the entries in order: Set Active moves the arrow (not the entry)
+/// and a move then keys the active entry; Cut and Paste reorder; the name
+/// field renames.
+#[test]
+fn list_controller_dialog_set_active_cut_paste_and_rename() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    h.app.state.prefs.auto_key_default_frame = false;
+    let (y, x) = super::track_bar::keyed(&mut h, &[10]);
+    let id = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::AssignController { id: id.0, track: "Position".into(), controller: "Position List".into() });
+    h.cmd(Command::ListAddController { id: id.0, track: "Position".into(), controller: "Bezier Position".into() });
+    let items = |h: &Harness| -> Vec<serde_json::Value> {
+        let t = loom_commands::controllers::find_track(&h.app.state, id, "Position").unwrap();
+        loom_scene::tracks::read(&h.app.state.scene, &t).unwrap().controller_json()["List"].as_array().unwrap().clone()
+    };
+    let names = |h: &Harness| -> Vec<String> { items(h).iter().map(|i| i["name"].as_str().unwrap().to_owned()).collect() };
+    let first = names(&h)[0].clone();
+    assert_eq!(names(&h), [first.as_str(), "Bezier Position"]);
+    // Track bar right-click > Controller Properties > the List.
+    let p = egui::pos2(x(40.0), y);
+    h.run(vec![egui::Event::PointerMoved(p)]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+    h.frames(1);
+    let at = h.find(Role::Button, "Controller Properties").center();
+    h.run(vec![egui::Event::PointerMoved(at)]);
+    h.frames(3);
+    let bname = h.app.state.scene.node(id).unwrap().name.clone();
+    h.click(h.find(Role::Button, &format!("{bname}: Position (Position List)")).center());
+    h.frames(2);
+    assert_eq!(h.app.state.dialog, Some(loom_commands::Dialog::ListController));
+    let top = |h: &Harness, t: &str| h.text_rects(t)[0].center();
+    h.click(top(&h, "Bezier Position"));
+    h.click(h.find(Role::Button, "Set Active").center());
+    h.frames(2);
+    assert_eq!(names(&h), [first.as_str(), "Bezier Position"], "Set Active keeps the order");
+    assert_eq!(items(&h)[1]["active"], serde_json::json!(true));
+    // A move under Auto Key keys the active (second) entry.
+    h.cmd(Command::AutoKeyModeToggle);
+    h.cmd(Command::SetFrame { frame: 30 });
+    h.cmd(Command::MoveSelection { delta: [0.0, 5.0, 0.0], system: None });
+    h.cmd(Command::AutoKeyModeToggle);
+    h.cmd(Command::SetFrame { frame: 0 });
+    let bez: loom_scene::param::KeyedTracks = serde_json::from_value(items(&h)[1]["controller"]["Keys"].clone()).expect("the Bezier entry is keyed");
+    assert!(bez.tracks[1].key_at(30.0).is_some(), "the active entry took the key");
+    // Cut the Bezier entry and paste it above the first.
+    h.click(h.find(Role::Button, "Cut").center());
+    h.frames(2);
+    assert_eq!(names(&h), [first.as_str()]);
+    h.click(top(&h, &first));
+    h.click(h.find(Role::Button, "Paste").center());
+    h.frames(2);
+    assert_eq!(names(&h), ["Bezier Position", first.as_str()], "pasted above the selected entry");
+    assert!(h.app.state.list_clipboard.is_none(), "the clipboard is empty after Paste");
+    // The name field renames the selected entry.
+    h.click(top(&h, "Bezier Position"));
+    let w = h.find(Role::Label, "Weight:");
+    let field = h.widgets.iter().filter(|x| x.0 == Role::TextInput && x.2.min.y > w.max.y).min_by(|a, b| a.2.min.y.total_cmp(&b.2.min.y)).expect("the name field").2;
+    h.click(field.center());
+    h.key(egui::Key::End);
+    h.run(vec![egui::Event::Text("2".into())]);
+    h.frames(2);
+    assert_eq!(names(&h)[0], "Bezier Position2");
 }

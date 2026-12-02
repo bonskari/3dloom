@@ -164,8 +164,8 @@ fn list_sums_weighted_controllers() {
     anim::with(10.0, true, || keyed.set(10.0));
     let p: Param<f32> = Param {
         controller: Controller::List(vec![
-            ListItem { name: "Bezier Float".into(), weight: Param::new(100.0), controller: keyed.controller.clone() },
-            ListItem { name: "Bezier Float".into(), weight: Param::new(50.0), controller: Controller::Constant(4.0) },
+            ListItem { name: "Bezier Float".into(), weight: Param::new(100.0), controller: keyed.controller.clone(), active: false },
+            ListItem { name: "Bezier Float".into(), weight: Param::new(50.0), controller: Controller::Constant(4.0), active: false },
         ]),
     };
     assert!((p.get_at(10.0) - 12.0).abs() < 1e-4);
