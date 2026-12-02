@@ -2273,7 +2273,9 @@ fn shift_and_ctrl_drag_in_the_stack_copy_and_instance_a_modifier() {
     assert!(h.text_formats("Taper").iter().all(|f| !f.italics), "the others stay plain");
     // A plain drag moves: the lower Taper (bottom row) onto the Bend above it.
     let rows = h.widgets_labelled("Taper");
-    h.drag(rows[1].center(), h.widget("Bend").center());
+    // The plain Bend: the lower of the two (the instance is on top).
+    let bend = h.widgets_labelled("Bend")[1];
+    h.drag(rows[1].center(), bend.center());
     assert_eq!(names(&h), ["Bend", "Taper", "Taper", "Bend"]);
     assert_eq!(instances(&h), [None, None, None, Some(0)], "the instance follows its source");
 }
