@@ -142,6 +142,20 @@ impl Harness {
         self.text_rects(label).into_iter().filter(|r| panel.contains_rect(*r)).collect()
     }
 
+    /// The first text section's format of every `text` painted last frame (italics, colour).
+    fn text_formats(&self, text: &str) -> Vec<egui::TextFormat> {
+        fn find(shape: &egui::Shape, text: &str, out: &mut Vec<egui::TextFormat>) {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| find(s, text, out)),
+                egui::Shape::Text(t) if t.galley.text() == text => out.extend(t.galley.job.sections.first().map(|s| s.format.clone())),
+                _ => {}
+            }
+        }
+        let mut v = Vec::new();
+        self.shapes.iter().for_each(|c| find(&c.shape, text, &mut v));
+        v
+    }
+
     /// Every text `label` painted last frame, top to bottom (its rect).
     fn text_rects(&self, label: &str) -> Vec<egui::Rect> {
         fn find(shape: &egui::Shape, text: &str, out: &mut Vec<egui::Rect>) {
@@ -2255,7 +2269,8 @@ fn shift_and_ctrl_drag_in_the_stack_copy_and_instance_a_modifier() {
     h.mods = egui::Modifiers::NONE;
     assert_eq!(names(&h), ["Taper", "Bend", "Taper", "Bend"]);
     assert_eq!(instances(&h), [None, None, None, Some(1)]);
-    assert_eq!(h.widgets_labelled("Bend  (instanced)").len(), 1, "the new entry is marked as an instance");
+    assert_eq!(h.text_formats("Bend").iter().filter(|f| f.italics).count(), 2, "both Bend entries, now one modifier in two places, show in italic");
+    assert!(h.text_formats("Taper").iter().all(|f| !f.italics), "the others stay plain");
     // A plain drag moves: the lower Taper (bottom row) onto the Bend above it.
     let rows = h.widgets_labelled("Taper");
     h.drag(rows[1].center(), h.widget("Bend").center());

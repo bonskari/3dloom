@@ -744,7 +744,7 @@ fn node_key_times(state: &AppState, id: NodeId) -> Vec<(TrackPath, Vec<f32>)> {
 /// The objects whose keys the track bar shows: the selection, and with
 /// Parameter Collector's Show Keys / Show Selected Keys in Track Bar the
 /// objects of the current collection's (selected) parameters.
-fn bar_nodes(state: &AppState) -> Vec<NodeId> {
+pub fn bar_nodes(state: &AppState) -> Vec<NodeId> {
     let mut ids: Vec<NodeId> = state.selection.iter().copied().collect();
     let tb = state.collector_track_bar;
     if let Some(c) = state.scene.collector.current().filter(|_| tb.show || tb.show_selected) {

@@ -16,14 +16,17 @@ pub enum XViewTest {
     MultipleEdges,
     IsolatedVertices,
     OverlappingVertices,
+    TVertices,
     MissingUvw,
     FlippedUvwFaces,
+    OverlappedUvwFaces,
 }
 
 impl XViewTest {
-    pub const ALL: [XViewTest; 8] = [
+    pub const ALL: [XViewTest; 10] = [
         XViewTest::FaceOrientation, XViewTest::OverlappingFaces, XViewTest::OpenEdges, XViewTest::MultipleEdges,
-        XViewTest::IsolatedVertices, XViewTest::OverlappingVertices, XViewTest::MissingUvw, XViewTest::FlippedUvwFaces,
+        XViewTest::IsolatedVertices, XViewTest::OverlappingVertices, XViewTest::TVertices, XViewTest::MissingUvw,
+        XViewTest::FlippedUvwFaces, XViewTest::OverlappedUvwFaces,
     ];
 
     pub fn label(self) -> &'static str {
@@ -34,8 +37,10 @@ impl XViewTest {
             XViewTest::MultipleEdges => "Multiple Edges",
             XViewTest::IsolatedVertices => "Isolated Vertices",
             XViewTest::OverlappingVertices => "Overlapping Vertices",
+            XViewTest::TVertices => "T-Vertices",
             XViewTest::MissingUvw => "Missing UVW Coordinates",
             XViewTest::FlippedUvwFaces => "Flipped UVW Faces",
+            XViewTest::OverlappedUvwFaces => "Overlapped UVW Faces",
         }
     }
 
@@ -85,7 +90,7 @@ pub struct XViewHits {
 pub fn kind_of(test: XViewTest) -> XViewKind {
     match test {
         XViewTest::OpenEdges | XViewTest::MultipleEdges => XViewKind::Edges,
-        XViewTest::IsolatedVertices | XViewTest::OverlappingVertices => XViewKind::Vertices,
+        XViewTest::IsolatedVertices | XViewTest::OverlappingVertices | XViewTest::TVertices => XViewKind::Vertices,
         _ => XViewKind::Faces,
     }
 }
@@ -131,6 +136,46 @@ pub fn check(mesh: &Mesh, test: XViewTest, tolerance: f32, eye: Option<Vec3>) ->
             }
             out
         }
+        // An inner vertex where three edges meet, two of them running on in a
+        // straight line through it (the stem of a T); border vertices are left out.
+        XViewTest::TVertices => {
+            let mut nbrs: Vec<Vec<u32>> = vec![Vec::new(); mesh.vertex_count()];
+            let mut border = vec![false; mesh.vertex_count()];
+            for h in hes {
+                let (a, b) = (h.origin.0, hes[h.twin.0 as usize].origin.0);
+                if h.face.is_none() || hes[h.twin.0 as usize].face.is_none() {
+                    border[a as usize] = true;
+                }
+                if !nbrs[a as usize].contains(&b) {
+                    nbrs[a as usize].push(b);
+                }
+            }
+            let vs = mesh.vertices();
+            (0..vs.len())
+                .filter(|v| {
+                    let n = &nbrs[*v];
+                    if border[*v] {
+                        return false;
+                    }
+                    let dirs: Vec<Vec3> = n.iter().map(|w| (vs[*w as usize].position - vs[*v].position).normalize_or_zero()).collect();
+                    n.len() == 3 && (0..3).any(|i| (i + 1..3).any(|j| dirs[i].dot(dirs[j]) < -0.9999))
+                })
+                .map(|v| v as u32)
+                .collect()
+        }
+        // Faces whose UV polygon covers part of another face's (touching edges do not count).
+        XViewTest::OverlappedUvwFaces => {
+            let tris: Vec<Vec<[glam::Vec2; 3]>> = (0..mesh.face_count())
+                .map(|f| {
+                    let uv: Vec<glam::Vec2> = mesh.face_corners(loom_mesh::FaceId(f as u32)).unwrap_or_default().iter().filter_map(|c| mesh.corner_uv(1, *c)).map(|u| u.truncate()).collect();
+                    (1..uv.len().saturating_sub(1)).map(|k| [uv[0], uv[k], uv[k + 1]]).collect()
+                })
+                .collect();
+            (0..tris.len())
+                .filter(|i| (0..tris.len()).any(|j| j != *i && tris[*i].iter().any(|a| tris[j].iter().any(|b| uv_tris_overlap(a, b)))))
+                .map(|i| i as u32)
+                .collect()
+        }
         // Faces whose back is toward the viewer.
         XViewTest::FaceOrientation => match eye {
             Some(e) => (0..mesh.face_count())
@@ -163,6 +208,28 @@ pub fn check(mesh: &Mesh, test: XViewTest, tolerance: f32, eye: Option<Vec3>) ->
             .map(|f| f as u32)
             .collect(),
     }
+}
+
+/// Whether two UV triangles share some area (separating axis test; a shared
+/// edge or corner is no overlap).
+fn uv_tris_overlap(a: &[glam::Vec2; 3], b: &[glam::Vec2; 3]) -> bool {
+    let area = |t: &[glam::Vec2; 3]| (t[1] - t[0]).perp_dot(t[2] - t[0]).abs();
+    if area(a) < 1e-10 || area(b) < 1e-10 {
+        return false;
+    }
+    for t in [a, b] {
+        for k in 0..3 {
+            let e = t[(k + 1) % 3] - t[k];
+            let axis = glam::Vec2::new(-e.y, e.x);
+            let span = |u: &[glam::Vec2; 3]| u.iter().map(|p| p.dot(axis)).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)));
+            let ((a0, a1), (b0, b1)) = (span(a), span(b));
+            let eps = 1e-6 * axis.length().max(1e-12);
+            if a1 <= b0 + eps || b1 <= a0 + eps {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Whether `q` lies inside the convex-or-not polygon `pts` (normal `n`), by winding.
@@ -223,5 +290,37 @@ mod tests {
         assert_eq!(check(&bx, XViewTest::OverlappingVertices, 100.0, None).len(), 8, "every corner within 100 of another");
         // Seen from straight above the centre, every face but the top turns its back.
         assert_eq!(check(&bx, XViewTest::FaceOrientation, 0.001, Some(Vec3::new(0.0, 0.0, 100.0))).len(), 5, "the four sides (seen from inside their planes) and the bottom");
+    }
+
+    #[test]
+    fn t_vertices_and_overlapped_uvw_faces() {
+        // One face below, two above: the inner vertex at (1, 1) meets the edges
+        // to (0, 1), (2, 1) (in line) and (1, 2); the border's (1, 2) is no T.
+        let p = |x: f32, y: f32| Vec3::new(x, y, 0.0);
+        let t = loom_mesh::standard_primitives::build_merged(&[
+            vec![p(0.0, 0.0), p(2.0, 0.0), p(2.0, 1.0), p(1.0, 1.0), p(0.0, 1.0)],
+            vec![p(0.0, 1.0), p(1.0, 1.0), p(1.0, 2.0), p(0.0, 2.0)],
+            vec![p(1.0, 1.0), p(2.0, 1.0), p(2.0, 2.0), p(1.0, 2.0)],
+        ]);
+        let hit = check(&t, XViewTest::TVertices, 0.001, None);
+        assert_eq!(hit.len(), 1, "{hit:?}");
+        assert_eq!(t.vertices()[hit[0] as usize].position, p(1.0, 1.0));
+        let plane = loom_mesh::standard_primitives::plane_segmented(10.0, 10.0, 3, 3);
+        assert!(check(&plane, XViewTest::TVertices, 0.001, None).is_empty(), "a grid's inner vertices meet four edges");
+        let bx = loom_mesh::box_primitive(Vec3::splat(5.0));
+        assert!(check(&bx, XViewTest::TVertices, 0.001, None).is_empty(), "a box's corners meet three edges, none in line");
+        // A plane's UVs lie side by side; the same UVs on every face overlap.
+        let mut plane = loom_mesh::standard_primitives::plane_segmented(10.0, 10.0, 2, 2);
+        assert!(check(&plane, XViewTest::OverlappedUvwFaces, 0.001, None).is_empty(), "a plane's faces sit side by side in UV");
+        let corners: Vec<Vec<loom_mesh::HalfEdgeId>> = (0..plane.face_count()).map(|f| plane.face_corners(loom_mesh::FaceId(f as u32)).unwrap()).collect();
+        let square = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)];
+        for cs in &corners[..2] {
+            for (c, uv) in cs.iter().zip(square) {
+                plane.set_corner_uv(1, *c, uv);
+            }
+        }
+        let mut hit = check(&plane, XViewTest::OverlappedUvwFaces, 0.001, None);
+        hit.sort();
+        assert_eq!(hit, vec![0, 1], "the two faces given the same square");
     }
 }

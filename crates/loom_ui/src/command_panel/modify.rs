@@ -49,6 +49,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
     let is_spline = node.object.spline().is_some();
     let is_group = matches!(node.object, loom_scene::ObjectKind::Group { .. });
     let node_instanced = node.instance_of.is_some();
+    // The stack display's type: an instanced pipeline (the object and the
+    // modifiers it shares, below a reference's bar) in boldface, a modifier
+    // applied to two or more pipelines in italic.
+    let pipeline_shared = node_instanced || app.state.scene.nodes().any(|n| n.instance_of == Some(id));
+    let shared_mods: Vec<bool> = (0..node.modifiers.len())
+        .map(|i| node.modifiers[i].instance_of.is_some() || app.state.scene.nodes().any(|n| n.modifiers.iter().any(|s| s.instance_of == Some((id, i)))))
+        .collect();
     let ref_barrier = node.reference_barrier;
     let has_clip = app.state.modifier_clipboard.is_some();
     let entries: Vec<StackRow> =
@@ -250,8 +257,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
                 if r.on_hover_text("Modifier on / off").clicked() {
                     toggle = Some((i, !*enabled));
                 }
-                let label = if instance.is_some() { format!("{name}  (instanced)") } else { name.clone() };
-                let text = if active == Some(i) { egui::RichText::new(label).strong() } else { egui::RichText::new(label) };
+                let mut text = egui::RichText::new(name);
+                if pipeline_shared && ref_barrier.is_none_or(|b| i < b) {
+                    text = text.strong();
+                }
+                if shared_mods[i] {
+                    text = text.italics();
+                }
                 let r = ui.add(egui::SelectableLabel::new(active == Some(i) || multi.contains(&i), text)).interact(egui::Sense::click_and_drag());
                 if r.clicked() {
                     // Ctrl adds / removes an entry, Shift adds the run from the
@@ -383,7 +395,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
             if leave {
                 let _ = app.dispatch(Command::SelectionMode { mode: SelectionMode::Object });
             }
-            let base = if active.is_none() { egui::RichText::new(&stack_name).strong() } else { egui::RichText::new(&stack_name) };
+            let base = if pipeline_shared { egui::RichText::new(&stack_name).strong() } else { egui::RichText::new(&stack_name) };
             let r = ui.add(egui::SelectableLabel::new(active.is_none(), base));
             if r.clicked() {
                 select = Some(None);

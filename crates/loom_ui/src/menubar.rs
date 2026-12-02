@@ -504,7 +504,9 @@ fn tools_menu(ui: &mut egui::Ui, app: &mut LoomApp) {
     // The reference's order; its items Loom has no tool for are left out.
     containers_menu(ui, app);
     ui.separator();
-    item(ui, app, "Isolate Selection", "Isolate Selection");
+    // Greyed at a sub-object level (unless it would exit isolation).
+    let isolate = app.state.selection_mode == loom_commands::SelectionMode::Object || app.state.isolation.is_some();
+    ui.add_enabled_ui(isolate, |ui| item(ui, app, "Isolate Selection", "Isolate Selection"));
     cmd(ui, app, "Manage Layers...", Command::LayerManager);
     ui.separator();
     cmd(ui, app, "Display Floater...", Command::DisplayFloater);
@@ -866,11 +868,12 @@ fn create_menu(ui: &mut egui::Ui, app: &mut LoomApp) {
 }
 
 fn modifiers_menu(ui: &mut egui::Ui, app: &mut LoomApp) {
-    let has = app.has_selection();
     for (category, entries) in MODIFIERS_MENU {
         sub(ui, app, category, |ui, app| {
             for (label, name) in *entries {
-                if ui.add_enabled(has, egui::Button::new(*label)).clicked() {
+                // Greyed unless it applies to the selection (spline modifiers need a shape, Camera Correction a camera).
+                let applies = app.has_selection() && loom_commands::stack::modifier_applies(&app.state, name);
+                if ui.add_enabled(applies, egui::Button::new(*label)).clicked() {
                     if let Err(e) = app.dispatch(Command::AddModifier { name: (*name).into() }) {
                         app.state.status_prompt = e;
                     }

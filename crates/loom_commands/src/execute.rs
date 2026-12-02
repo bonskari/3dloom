@@ -674,7 +674,8 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
                         node.id = NodeId(0);
                         node.name = match (&name, i, k) {
                             (Some(n), 1, 0) if !n.is_empty() => n.clone(),
-                            (Some(n), _, _) if !n.is_empty() => sim.next_name(base_of(n)),
+                            // Further copies of a typed name: the name followed by 01, 02, ... (the reference's "building, building01").
+                            (Some(n), _, _) if !n.is_empty() => (1..).map(|k| format!("{n}{k:02}")).find(|c| !sim.nodes().any(|x| x.name == *c)).unwrap_or_default(),
                             _ => sim.next_name(base_of(&src.name)),
                         };
                         let root = src.instance_of.unwrap_or(*id);
@@ -1347,6 +1348,10 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         C::IsolateSelection => {
             if state.isolation.is_some() {
                 return exit_isolation(state);
+            }
+            // Isolate works at the object level only (exiting works at any level).
+            if state.selection_mode != SelectionMode::Object {
+                return Err("Isolate Selection works only at the object level".into());
             }
             let keep: BTreeSet<NodeId> = state.selection.iter().copied().collect();
             if keep.is_empty() {

@@ -6,7 +6,8 @@
 //! drag never runs out of room. A typed value may be an expression
 //! (`2*pi`, `(10+5)/3`), and `R<n>` offsets the current value by n. Up / down
 //! arrows beside the field step the value (by Spinner Snap when it is on),
-//! repeat while held and change it when dragged.
+//! repeat while held and change it when dragged. Ctrl+N in a field opens the
+//! Numerical Expression Evaluator, whose Paste puts its result in the field.
 
 use eframe::egui;
 use egui::emath::Numeric;
@@ -257,6 +258,14 @@ impl<N: Numeric> egui::Widget for Spin<'_, N> {
             let speed = self.speed.unwrap_or(if N::INTEGRAL { 0.25 } else { 1.0 });
             let value = self.value;
             let mut r = field(ui, id, &mut *value, lo, hi, speed, self.min_decimals, self.max_decimals, self.prefix, self.suffix, self.formatter, self.parser);
+            if r.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::N)) {
+                ui.ctx().data_mut(|d| d.insert_temp(evaluator_id(), Evaluator { target: id, text: String::new(), fresh: true }));
+            }
+            if let Some(p) = evaluator(ui.ctx(), id) {
+                let p = p.clamp(lo, hi);
+                *value = N::from_f64(if N::INTEGRAL { p.round() } else { p });
+                r.mark_changed();
+            }
             let rect = arrows.unwrap_or_else(|| ui.allocate_exact_size(egui::vec2(ARROW_WIDTH, r.rect.height()), egui::Sense::hover()).0);
             // Not focusable: Tab goes from one spinner's field to the next spinner's.
             let a = ui.interact(rect, id.with("arrows"), egui::Sense::CLICK | egui::Sense::DRAG);
@@ -279,6 +288,53 @@ impl<N: Numeric> egui::Widget for Spin<'_, N> {
         })
         .inner
     }
+}
+
+fn evaluator_id() -> egui::Id {
+    egui::Id::new("numerical_expression_evaluator")
+}
+
+/// The open Numerical Expression Evaluator: the field it pastes into and
+/// the expression typed so far.
+#[derive(Clone)]
+struct Evaluator {
+    target: egui::Id,
+    text: String,
+    fresh: bool,
+}
+
+/// The Numerical Expression Evaluator of the field `id`, if open: the
+/// expression (operators, functions and the constants pi, e and TPS of the
+/// Expression controller, no variables) and its scalar Result; Paste returns
+/// the result and closes it, Cancel closes it.
+fn evaluator(ctx: &egui::Context, id: egui::Id) -> Option<f64> {
+    let mut e = ctx.data(|d| d.get_temp::<Evaluator>(evaluator_id())).filter(|e| e.target == id)?;
+    let result = match loom_scene::expr::eval(&e.text, &|_| None) {
+        Ok(loom_scene::expr::Val::S(v)) if v.is_finite() => Some(v as f64),
+        _ => None,
+    };
+    let (mut paste, mut close) = (None, false);
+    egui::Window::new("Numerical Expression Evaluator").id(evaluator_id()).collapsible(false).resizable(false).show(ctx, |ui| {
+        let t = ui.text_edit_singleline(&mut e.text);
+        if std::mem::take(&mut e.fresh) {
+            t.request_focus();
+        }
+        ui.horizontal(|ui| {
+            ui.label("Result:");
+            ui.label(result.map(|v| v.to_string()).unwrap_or_default());
+        });
+        ui.horizontal(|ui| {
+            if ui.add_enabled(result.is_some(), egui::Button::new("Paste")).clicked() {
+                paste = result;
+                close = true;
+            }
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+        });
+    });
+    ctx.data_mut(|d| if close { d.remove::<Evaluator>(evaluator_id()) } else { d.insert_temp(evaluator_id(), e) });
+    paste
 }
 
 /// The arrows' press, hold and drag: the value after this frame's input.

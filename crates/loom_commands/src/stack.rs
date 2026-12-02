@@ -1299,6 +1299,39 @@ pub fn influences(state: &AppState, id: NodeId) -> std::collections::BTreeSet<No
     out
 }
 
+/// Where Add Modifier puts `modifier` in `node`'s stack: above the active
+/// entry (just above the base object when it is active, or above the
+/// derived-object line on a Reference clone), world-space modifiers on top.
+fn insert_index(node: &loom_scene::Node, modifier: &Modifier) -> usize {
+    let at = node.active_entry.map(|a| a + 1).unwrap_or_else(|| node.reference_barrier.unwrap_or(0)).min(node.modifiers.len());
+    let first_wsm = node.modifiers.iter().position(|m| m.modifier.is_wsm()).unwrap_or(node.modifiers.len());
+    if modifier.is_wsm() { node.modifiers.len() } else { at.min(first_wsm) }
+}
+
+/// The shape flowing into stack position `at` of `id`, if any.
+fn input_shape(state: &AppState, id: NodeId, at: usize) -> Option<loom_shape::Shape> {
+    match at.checked_sub(1) {
+        Some(prev) => state.scene.evaluated(id, Some(prev)).value.shape.clone(),
+        None => state.scene.node(id)?.object.shape(),
+    }
+}
+
+/// Whether Add Modifier takes `name` on the selection: Camera Correction
+/// needs cameras, the spline modifiers a shape flowing in (the Modifiers
+/// menu greys out the others).
+pub fn modifier_applies(state: &AppState, name: &str) -> bool {
+    let Some(modifier) = Modifier::by_name(name) else { return false };
+    let ids: Vec<NodeId> = state.selection.iter().copied().collect();
+    !ids.is_empty()
+        && ids.iter().all(|id| {
+            let Some(n) = state.scene.node(*id) else { return false };
+            if matches!(modifier, Modifier::CameraCorrection { .. }) && !matches!(n.object, ObjectKind::Camera { .. }) {
+                return false;
+            }
+            !modifier.needs_shape() || input_shape(state, *id, insert_index(n, &modifier)).is_some()
+        })
+}
+
 fn add_modifier(state: &mut AppState, name: &str) -> Result<Value, String> {
     {
             let modifier = Modifier::by_name(name).ok_or_else(|| format!("no modifier {name:?} (Modifier List: {}, {})", Modifier::WSM_LIST.join(", "), Modifier::LIST.join(", ")))?;
@@ -1314,20 +1347,11 @@ fn add_modifier(state: &mut AppState, name: &str) -> Result<Value, String> {
             for id in &ids {
                 let node = state.scene.node(*id).ok_or("missing node")?;
                 let mut stack = node.modifiers.clone();
-                // Inserts above the active entry (just above the base object when it is active,
-                // or above the derived-object line on a Reference clone when at the base object).
-                let at = node.active_entry.map(|a| a + 1).unwrap_or_else(|| node.reference_barrier.unwrap_or(0)).min(stack.len());
-                // World-space modifiers stay above every object-space one (stack order).
-                let first_wsm = stack.iter().position(|m| m.modifier.is_wsm()).unwrap_or(stack.len());
-                let at = if modifier.is_wsm() { stack.len() } else { at.min(first_wsm) };
+                let at = insert_index(node, &modifier);
                 let mut modifier = modifier.clone();
                 if modifier.needs_shape() {
                     // Refuses Extrude / Lathe / Bevel / Sweep / Edit Spline on a mesh.
-                    let input_shape = match at.checked_sub(1) {
-                        Some(prev) => state.scene.evaluated(*id, Some(prev)).value.shape.clone(),
-                        None => node.object.shape(),
-                    };
-                    let Some(input_shape) = input_shape else {
+                    let Some(input_shape) = input_shape(state, *id, at) else {
                         return Err(format!("{name} requires a shape (spline) object below it"));
                     };
                     modifier.init_edit_spline(&input_shape);

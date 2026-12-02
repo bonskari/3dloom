@@ -28,9 +28,9 @@ fn set_all(app: &mut LoomApp, bones: &[NodeId], name: &str, value: f64) {
     }
 }
 
-/// A colour swatch that opens egui's colour picker (Bone Coloring).
+/// A colour swatch that opens the Color Selector (Bone Coloring).
 fn swatch(ui: &mut egui::Ui, rgb: &mut [u8; 3], label: &str) -> egui::Response {
-    let r = ui.color_edit_button_srgb(rgb);
+    let r = crate::color_selector::srgb(ui, rgb);
     let owned = label.to_owned();
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, owned.clone()));
     r

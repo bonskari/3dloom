@@ -16,7 +16,7 @@ fn type_after(h: &mut Harness, label: &str, text: &str) {
 }
 
 /// A chain of `n` bones along +Z; returns their ids (the last one is the nub).
-fn chain(h: &mut Harness, n: usize) -> Vec<loom_scene::NodeId> {
+pub(super) fn chain(h: &mut Harness, n: usize) -> Vec<loom_scene::NodeId> {
     let points: Vec<[f32; 3]> = (0..=n).map(|i| [0.0, 0.0, i as f32 * 20.0]).collect();
     let r = h.app.dispatch(Command::CreateBoneChain { points, name: None }).unwrap();
     r["nodes"].as_array().unwrap().iter().map(|v| loom_scene::NodeId(v.as_u64().unwrap())).collect()

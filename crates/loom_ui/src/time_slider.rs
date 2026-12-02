@@ -419,12 +419,11 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
     resp.context_menu(|ui| {
         let at = menu_frame.unwrap_or(frame as f32);
         let at_frame = at.round() as i32;
-        // Key Properties: the tracks keyed at this frame open in Key Info.
-        let keyed: Vec<(loom_scene::tracks::TrackPath, u32)> = app
-            .state
-            .selection
-            .iter()
-            .flat_map(|id| loom_scene::tracks::list_tracks(&app.state.scene, *id))
+        // Key Properties: the tracks keyed at this frame open in Key Info (every
+        // object the track bar shows keys of, the Parameter Collector's too).
+        let keyed: Vec<(loom_scene::tracks::TrackPath, u32)> = loom_commands::anim_cmds::bar_nodes(&app.state)
+            .into_iter()
+            .flat_map(|id| loom_scene::tracks::list_tracks(&app.state.scene, id))
             .filter(|t| loom_commands::anim_cmds::track_bar_allows(&app.state, t))
             .flat_map(|t| {
                 let comps: Vec<u32> = loom_scene::tracks::read(&app.state.scene, &t).and_then(|p| p.keys().map(|k| k.tracks.iter().enumerate().filter(|(_, tr)| tr.key_at(at).is_some()).map(|(c, _)| c as u32).collect())).unwrap_or_default();

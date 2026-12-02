@@ -180,7 +180,7 @@ fn clone_options_instance_shares_object() {
     let ids: Vec<_> = s.selection.iter().copied().collect();
     assert_eq!(ids.len(), 2);
     let names: Vec<String> = ids.iter().map(|i| s.scene.node(*i).unwrap().name.clone()).collect();
-    assert_eq!(names, vec!["Wall", "Wall001"]);
+    assert_eq!(names, vec!["Wall", "Wall01"], "further copies of a typed name: 01, 02, ...");
     let xs: Vec<f32> = ids.iter().map(|i| s.scene.node(*i).unwrap().transform.position.get().x).collect();
     assert_eq!(xs, vec![5.0, 10.0]);
     execute(&mut s, Command::SetParameter { id: ids[0].0, name: "Height".into(), value: 1.0 }).unwrap();

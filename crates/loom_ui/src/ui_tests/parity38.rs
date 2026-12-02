@@ -81,6 +81,20 @@ fn track_bar_drags_move_the_parameter_collector_objects_keys() {
     assert_eq!(comp_times(&h, 0), vec![20.0, 30.0], "B's X keys moved though only A is selected");
     assert_eq!(comp_times(&h, 1), vec![20.0, 30.0], "Show Keys shows B's whole Position track");
     assert_eq!(h.app.state.selection.iter().copied().collect::<Vec<NodeId>>(), vec![a], "the selection stays");
+    // Right-click B's key: Key Properties lists B's keyed tracks there.
+    let p = egui::pos2(x(20.0), y);
+    h.run(vec![egui::Event::PointerMoved(p)]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+    h.frames(1);
+    let at = h.find(Role::Button, "Key Properties").center();
+    h.run(vec![egui::Event::PointerMoved(at)]);
+    h.frames(3);
+    let bname = h.app.state.scene.node(b).unwrap().name.clone();
+    assert!(h.has(Role::Button, &format!("{bname}: Position X")), "B's key in the list");
+    h.key(egui::Key::Escape);
+    h.click(egui::pos2(x(60.0), y));
+    h.frames(1);
     // Isolate Keys: the track bar shows (and moves) only the collected X keys.
     h.cmd(Command::CollectorTrackBarKeys { option: "show".into(), on: false });
     h.cmd(Command::CollectorTrackBarKeys { option: "isolate".into(), on: true });
@@ -146,4 +160,160 @@ fn viewport_clicks_and_regions_keep_the_pick_order() {
     h.drag(p, q);
     assert_eq!(order(&h), vec![b, a], "an Alt region takes C out, the order stays");
     h.mods = egui::Modifiers::NONE;
+}
+
+/// Views > xView > T-Vertices and Overlapped UVW Faces: each runs on the
+/// selected Editable Poly and shows its result in the active view.
+#[test]
+fn xview_t_vertices_and_overlapped_uvw_faces() {
+    use super::widgets::menu_path;
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Plane, position: [0.0; 3], size: [20.0, 20.0, 0.0] });
+    h.cmd(Command::ConvertToEditablePoly);
+    for (label, test) in [("T-Vertices", loom_commands::xview::XViewTest::TVertices), ("Overlapped UVW Faces", loom_commands::xview::XViewTest::OverlappedUvwFaces)] {
+        menu_path(&mut h, &["Views", "xView", label]);
+        assert_eq!(h.app.state.xview.test, Some(test));
+        h.frames(2);
+        let (_, msg) = loom_commands::xview::results(&h.app.state, None);
+        assert!(!h.text_rects(&format!("{label}: {msg}")).is_empty(), "the result in the active view: {msg}");
+        assert!(msg.starts_with("0 "), "a plane has neither: {msg}");
+    }
+}
+
+/// Modifiers menu: with a box selected the spline modifiers (Lathe, Extrude)
+/// are greyed out (a click does nothing, not even an error) and Edit Poly is
+/// not; with a circle selected Lathe applies.
+#[test]
+fn modifiers_menu_greys_out_modifiers_the_selection_cannot_take() {
+    let mut h = Harness::new();
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    let pick = |h: &mut Harness, path: &[&str]| {
+        h.click(h.find(Role::Button, path[0]).center());
+        h.frames(1);
+        let at = h.find(Role::Button, path[1]).center();
+        h.run(vec![egui::Event::PointerMoved(at)]);
+        h.frames(3);
+        h.click(h.find(Role::Button, path[2]).center());
+        h.frames(1);
+        if h.has(Role::Button, path[1]) {
+            h.key(egui::Key::Escape);
+            h.frames(1);
+        }
+    };
+    let stack = |h: &Harness| -> Vec<String> {
+        let id = *h.app.state.selection.iter().next().unwrap();
+        h.app.state.scene.node(id).unwrap().modifiers.iter().map(|m| m.name.clone()).collect()
+    };
+    pick(&mut h, &["Modifiers", "Patch/Spline Editing", "Lathe"]);
+    pick(&mut h, &["Modifiers", "Mesh Editing", "Extrude"]);
+    assert!(stack(&h).is_empty(), "a box takes no Lathe or Extrude: {:?}", stack(&h));
+    assert!(!h.app.state.status_prompt.contains("requires a shape"), "greyed out: the click never reached Add Modifier ({})", h.app.state.status_prompt);
+    pick(&mut h, &["Modifiers", "Mesh Editing", "Edit Poly"]);
+    assert_eq!(stack(&h), ["Edit Poly"]);
+    h.cmd(Command::CreateShape { kind: loom_commands::ShapeKind::Circle, position: [30.0, 0.0, 0.0], size: [10.0, 10.0, 0.0] });
+    pick(&mut h, &["Modifiers", "Patch/Spline Editing", "Lathe"]);
+    assert_eq!(stack(&h), ["Lathe"], "a circle takes Lathe");
+}
+
+/// The modifier stack shows an instanced object (and the modifiers of its
+/// shared pipeline) in boldface; a plain copy stays in plain type.
+#[test]
+fn modifier_stack_shows_an_instanced_pipeline_in_boldface() {
+    let mut h = Harness::new();
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    h.cmd(Command::AddModifier { name: "Bend".into() });
+    h.click(h.find(Role::Button, "Modify").center());
+    h.frames(2);
+    let strong = h.ctx.style().visuals.strong_text_color();
+    let bend_bold = |h: &Harness| h.text_formats("Bend").iter().any(|f| f.color == strong);
+    assert!(!bend_bold(&h), "a lone object's stack is in plain type");
+    h.cmd(Command::CloneOptions { kind: loom_commands::CloneKind::Instance, copies: 1, name: None, offset: Some([20.0, 0.0, 0.0]), rotate_deg: None, scale: None });
+    h.frames(2);
+    assert!(bend_bold(&h), "the instance's shared Bend is bold");
+    assert!(h.text_formats("Box").iter().any(|f| f.color == strong), "and so is its base object");
+}
+
+/// Ctrl+N in a spinner field opens the Numerical Expression Evaluator: the
+/// typed expression's Result, Paste puts it in the field (the box's Length);
+/// Cancel leaves the field as it was. The scene is not reset by the Ctrl+N.
+#[test]
+fn ctrl_n_in_a_spinner_opens_the_numerical_expression_evaluator() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1400.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    let id = *h.app.state.selection.iter().next().unwrap();
+    h.app.panel_tab = crate::Tab::Modify;
+    h.frames(2);
+    let length = |h: &Harness| match h.app.state.scene.node(id).unwrap().object.parameters().into_iter().find(|(n, _)| *n == "Length").unwrap().1 {
+        loom_scene::ParamValue::Float(v) => v,
+        v => panic!("{v:?}"),
+    };
+    let open = |h: &mut Harness| {
+        h.click(h.spinner_after("Length").center());
+        h.mods = egui::Modifiers::CTRL;
+        h.key(egui::Key::N);
+        h.mods = egui::Modifiers::NONE;
+        h.frames(2);
+    };
+    open(&mut h);
+    assert!(h.has(Role::Button, "Paste"), "the evaluator is open");
+    assert!(h.app.state.scene.node(id).is_some(), "Ctrl+N in a field is not New Scene");
+    h.run(vec![egui::Event::Text("2*pi*10".into())]);
+    h.frames(2);
+    h.click(h.find(Role::Button, "Paste").center());
+    h.frames(2);
+    assert!((length(&h) - 62.831_85).abs() < 1e-3, "Paste set Length: {}", length(&h));
+    assert!(!h.has(Role::Button, "Paste"), "and closed it");
+    open(&mut h);
+    h.run(vec![egui::Event::Text("5".into())]);
+    h.click(h.find(Role::Button, "Cancel").center());
+    h.frames(2);
+    assert!((length(&h) - 62.831_85).abs() < 1e-3, "Cancel keeps the value");
+    assert!(!h.has(Role::Button, "Cancel"));
+}
+
+/// Isolate Selection works at the object level only: Alt+Q at Vertex level
+/// leaves the scene as it is; at object level it isolates, and from Vertex
+/// level Alt+Q still exits.
+#[test]
+fn isolate_selection_is_refused_at_a_sub_object_level() {
+    let mut h = Harness::new();
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    let a = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [60.0, 0.0, 0.0], size: [10.0; 3] });
+    let b = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::SelectNodes { ids: vec![a.0], op: loom_commands::SelectOp::Replace });
+    h.cmd(Command::ConvertToEditablePoly);
+    h.cmd(Command::SelectionMode { mode: loom_commands::SelectionMode::Vertex });
+    let alt_q = |h: &mut Harness| {
+        h.mods = egui::Modifiers::ALT;
+        h.key(egui::Key::Q);
+        h.mods = egui::Modifiers::NONE;
+    };
+    alt_q(&mut h);
+    assert!(h.app.state.isolation.is_none() && !h.app.state.scene.node(b).unwrap().hidden, "nothing isolated at Vertex level");
+    h.cmd(Command::SelectionMode { mode: loom_commands::SelectionMode::Object });
+    alt_q(&mut h);
+    assert!(h.app.state.scene.node(b).unwrap().hidden, "isolated at object level");
+    h.cmd(Command::SelectionMode { mode: loom_commands::SelectionMode::Vertex });
+    alt_q(&mut h);
+    assert!(h.app.state.isolation.is_none() && !h.app.state.scene.node(b).unwrap().hidden, "Exit works at any level");
+}
+
+/// Bone Tools > Bone Coloring: the Start Color swatch opens the Color
+/// Selector (as every colour swatch does), not a plain colour picker.
+#[test]
+fn bone_coloring_swatches_open_the_color_selector() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1400.0));
+    let ids = super::parity32::chain(&mut h, 2);
+    h.cmd(Command::SelectNodes { ids: ids.iter().map(|i| i.0).collect(), op: loom_commands::SelectOp::Replace });
+    h.cmd(Command::BoneTools);
+    h.frames(2);
+    h.app.bone_gradient_start = [0, 0, 0];
+    h.click(h.find(Role::Button, "Start Color").center());
+    h.frames(2);
+    assert!(!h.text_rects("Color Selector").is_empty(), "the Color Selector opens");
+    assert!(!h.text_rects("Red:").is_empty() && !h.text_rects("Sat.:").is_empty(), "with its RGB and HSV rows");
 }
