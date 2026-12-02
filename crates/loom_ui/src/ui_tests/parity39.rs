@@ -334,10 +334,11 @@ fn preferences_show_vertices_as_dots_and_size() {
     h.frames(2);
     assert_eq!(h.app.state.prefs.vertex_size, 5);
     assert_eq!(dots(&h, 10.0), at_default, "bigger squares");
+    let other_lines = ticks(&h);
     let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
     h.click(h.text_rect("Show Vertices As Dots", win).expect("the checkbox").center());
     h.frames(2);
     assert!(!h.app.state.prefs.vertex_dots);
     assert_eq!(dots(&h, 10.0), 0, "no squares");
-    assert_eq!(ticks(&h), at_default * 2, "a tick mark (two strokes) per vertex");
+    assert_eq!(ticks(&h) - other_lines, at_default * 2, "a tick mark (two strokes) per vertex");
 }
