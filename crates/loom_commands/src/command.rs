@@ -1749,6 +1749,11 @@ commands! {
     SetUtilityButtons => "Set Utility Buttons", Loom, "Configure Button Sets > OK: the utilities the Utilities panel shows as buttons, in order (unknown names are dropped)." { names: Vec<String> };
     TrackBarShowFrameNumbersToggle => "Track Bar Show Frame Numbers Toggle", Loom, "Track bar right-click > Configure > Show Frame Numbers: the frame numbers along the track bar on / off.";
     TrackBarKeyableOnlyToggle => "Track Bar Keyable Tracks Only Toggle", Loom, "Track bar right-click > Filter > Keyable Tracks Only: keys of tracks Track View made not keyable are left off the track bar.";
+    TrackBarCollectorKeysToggle => "Track Bar Parameter Collector Keys Toggle", Loom, "Track bar right-click > Filter > Parameter Collector Keys: off, the Parameter Collector's Show / Isolate Keys in Track Bar options leave the track bar alone (it shows the selection's keys).";
+    TrackBarListActiveOnlyToggle => "Track Bar List Controller Active Only Toggle", Loom, "Track bar right-click > Filter > List Controller – Active Only: of a List controller the track bar shows only the active entry's keys.";
+    TrackBarListHideWeightsToggle => "Track Bar List Controller Hide Weights Toggle", Loom, "Track bar right-click > Filter > List Controller – Hide Weights: a List controller's weight keys stay off the track bar.";
+    TrackBarLayerActiveOnlyToggle => "Track Bar Layer Controller Active Only Toggle", Loom, "Track bar right-click > Filter > Layer Controller – Active Only: of an object with animation layers the track bar shows only the active layer's keys.";
+    TrackBarLayerHideWeightsToggle => "Track Bar Layer Controller Hide Weights Toggle", Loom, "Track bar right-click > Filter > Layer Controller – Hide Weights: the animation layers' weight keys stay off the track bar.";
     TrackBarShowSelectionRangeToggle => "Track Bar Show Selection Range Toggle", Loom, "Track bar right-click > Configure > Show Selection Range: with several keys selected, a bar under the track bar spans them; dragging its ends scales them, its middle moves them.";
     TrackBarSnapToFramesToggle => "Track Bar Snap to Frames Toggle", Loom, "Track bar right-click > Configure > Snap to Frames: keys moved on the track bar land on whole frames; off, they can sit between frames.";
     RescaleKeysInTime => "Rescale Keys In Time", Loom, "Track bar selection range drag: the keys the track bar shows at `frames` spread from their first to their last time over `start`..`end`, on whole frames while Snap to Frames is on; keys they land on are replaced. One undo step." { frames: Vec<f32>, start: f32, end: f32 };
@@ -1844,6 +1849,7 @@ commands! {
     SetConstraintWeight => "Set Constraint Weight", Loom, "A constraint target's weight (0-100); `rotation` picks the rotation constraint, else the position one." { id: u64, rotation: bool, index: u32, weight: f32 };
     DeleteConstraintTarget => "Delete Constraint Target", Loom, "Remove a target from the position (or `rotation`) constraint." { id: u64, rotation: bool, index: u32 };
     DeleteLink => "Delete Link", Loom, "Link Constraint: remove a link from the list." { id: u64, index: u32 };
+    AssignPrsController => "Assign Position/Rotation/Scale Controller", Loom, "Animation > Transform Controllers > Position/Rotation/Scale: the selection's transform controller becomes Position/Rotation/Scale again (a Link Constraint and its links are dropped; the object's own Position, Rotation and Scale tracks drive it).";
     SetLinkStartTime => "Set Link Start Time", Loom, "Link Constraint Start Time: move link `index` of node `id` to `frame` (the node does not jump there)." { id: u64, index: u32, frame: f32 };
     SetLinkKeyMode => "Set Link Key Mode", Loom, "Link Constraint Key Modes of node `id`: `mode` no_key, key_nodes or key_hierarchy; `parents` keys the targets too (else the child only)." { id: u64, mode: String, parents: Option<bool> };
     // --- Display ---

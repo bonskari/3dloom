@@ -259,7 +259,7 @@ impl<N: Numeric> egui::Widget for Spin<'_, N> {
             let value = self.value;
             let mut r = field(ui, id, &mut *value, lo, hi, speed, self.min_decimals, self.max_decimals, self.prefix, self.suffix, self.formatter, self.parser);
             if r.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::N)) {
-                ui.ctx().data_mut(|d| d.insert_temp(evaluator_id(), Evaluator { target: id, text: String::new(), fresh: true }));
+                ui.ctx().data_mut(|d| d.insert_temp(evaluator_id(), Evaluator { target: id, text: String::new(), fresh: true, pass: ui.ctx().cumulative_pass_nr() }));
             }
             if let Some(p) = evaluator(ui.ctx(), id) {
                 let p = p.clamp(lo, hi);
@@ -301,6 +301,9 @@ struct Evaluator {
     target: egui::Id,
     text: String,
     fresh: bool,
+    /// The pass it was last shown in: once its field goes (its panel
+    /// closed), it is closed, so it does not come back with the field.
+    pass: u64,
 }
 
 /// The Numerical Expression Evaluator of the field `id`, if open: the
@@ -309,6 +312,12 @@ struct Evaluator {
 /// the result and closes it, Cancel closes it.
 fn evaluator(ctx: &egui::Context, id: egui::Id) -> Option<f64> {
     let mut e = ctx.data(|d| d.get_temp::<Evaluator>(evaluator_id())).filter(|e| e.target == id)?;
+    let pass = ctx.cumulative_pass_nr();
+    if e.pass + 1 < pass {
+        ctx.data_mut(|d| d.remove::<Evaluator>(evaluator_id()));
+        return None;
+    }
+    e.pass = pass;
     let result = match loom_scene::expr::eval(&e.text, &|_| None) {
         Ok(loom_scene::expr::Val::S(v)) if v.is_finite() => Some(v as f64),
         _ => None,

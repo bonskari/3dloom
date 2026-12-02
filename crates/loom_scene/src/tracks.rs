@@ -21,6 +21,9 @@ pub enum TrackOwner {
     Constraints,
     /// The node's visibility track.
     Visibility,
+    /// Animation Layers: each layer's Weight and Position / Rotation /
+    /// Scale offsets ("/layers/<i>/weight" …).
+    Layers,
 }
 
 /// A track's identity, stable across edits (track sets, flags, key selection).
@@ -149,6 +152,17 @@ impl AnyParam {
         each!(self, p => p.keys_mut())
     }
 
+    /// The keyed track sets the track bar reaches (see `Controller::keyed_sets`).
+    pub fn keyed_sets(&self, reach: crate::param::ListReach) -> Vec<&KeyedTracks> {
+        let mut out = Vec::new();
+        each!(self, p => p.controller.keyed_sets(reach, &mut out));
+        out
+    }
+
+    pub fn keyed_sets_mut(&mut self, reach: crate::param::ListReach, f: &mut dyn FnMut(&mut KeyedTracks)) {
+        each!(self, p => p.controller.keyed_sets_mut(reach, f))
+    }
+
     pub fn key_now(&mut self) {
         each!(self, p => p.key_now())
     }
@@ -202,6 +216,7 @@ pub fn owner_json(node: &Node, owner: TrackOwner) -> Option<Value> {
         TrackOwner::Modifier(i) => serde_json::to_value(&node.modifiers.get(i)?.modifier).ok(),
         TrackOwner::Constraints => serde_json::to_value(&node.constraints).ok(),
         TrackOwner::Visibility => serde_json::to_value(&node.visibility).ok(),
+        TrackOwner::Layers => serde_json::to_value(node.anim_layers.as_ref()?).ok(),
     }
 }
 
@@ -216,6 +231,7 @@ pub fn set_owner_json(node: &mut Node, owner: TrackOwner, v: Value) -> Result<()
         }
         TrackOwner::Constraints => node.constraints = serde_json::from_value(v).map_err(|e| e.to_string())?,
         TrackOwner::Visibility => node.visibility = serde_json::from_value(v).map_err(|e| e.to_string())?,
+        TrackOwner::Layers => node.anim_layers = Some(serde_json::from_value(v).map_err(|e| e.to_string())?),
     }
     Ok(())
 }
@@ -296,6 +312,7 @@ fn owner_tracks(node: &Node, owner: TrackOwner, v: &Value, out: &mut Vec<TrackPa
         let name = match owner {
             TrackOwner::Modifier(i) => format!("{} / {}", node.modifiers[i].name, display_name(&pointer)),
             TrackOwner::Constraints => constraint_track_name(node, &pointer),
+            TrackOwner::Layers => layer_track_name(node, &pointer),
             _ => display_name(&pointer),
         };
         out.push(TrackPath { node: node.id, owner, pointer, name, ty });
@@ -319,10 +336,32 @@ pub fn node_tracks(node: &Node) -> Vec<TrackPath> {
             owner_tracks(node, TrackOwner::Constraints, &v, &mut out);
         }
     }
+    if node.anim_layers.is_some() {
+        if let Some(v) = owner_json(node, TrackOwner::Layers) {
+            owner_tracks(node, TrackOwner::Layers, &v, &mut out);
+        }
+    }
     if node.visibility.is_some() {
         out.push(TrackPath { node: node.id, owner: TrackOwner::Visibility, pointer: String::new(), name: "Visibility".into(), ty: ParamType::F32 });
     }
     out
+}
+
+/// "Layer01 / Weight", "Layer01 / Position".
+fn layer_track_name(node: &Node, pointer: &str) -> String {
+    let segs: Vec<&str> = pointer.split('/').collect();
+    let layer = segs.get(2).and_then(|i| i.parse::<usize>().ok()).and_then(|i| node.anim_layers.as_ref()?.layers.get(i)).map(|l| l.name.as_str()).unwrap_or("Layer");
+    format!("{layer} / {}", pretty(segs.last().copied().unwrap_or_default()))
+}
+
+/// The layer index (into `AnimLayers::layers`) of an Animation Layers track
+/// and whether it is the layer's weight.
+pub fn layer_of(t: &TrackPath) -> Option<(usize, bool)> {
+    if t.owner != TrackOwner::Layers {
+        return None;
+    }
+    let segs: Vec<&str> = t.pointer.split('/').collect();
+    Some((segs.get(2)?.parse().ok()?, segs.get(3) == Some(&"weight")))
 }
 
 /// "Path Constraint / Percent", "LookAt Constraint / Weight 2".
@@ -424,6 +463,9 @@ impl Role {
             (TrackOwner::Transform, "/position", _) => Role::Position,
             (TrackOwner::Transform, "/rotation", _) => Role::Rotation,
             (TrackOwner::Transform, _, _) => Role::Scale,
+            (TrackOwner::Layers, p, _) if p.ends_with("/position") => Role::Position,
+            (TrackOwner::Layers, p, _) if p.ends_with("/rotation") => Role::Rotation,
+            (TrackOwner::Layers, p, _) if p.ends_with("/scale") => Role::Scale,
             (_, _, ParamType::Bool) => Role::OnOff,
             _ => Role::Float,
         }
@@ -501,7 +543,7 @@ impl AnyParam {
     /// The names of a List controller's entries with their weights.
     pub fn list_entries(&self, role: Role) -> Vec<(String, f32)> {
         let c = self.controller_json();
-        c.get("List").and_then(|l| l.as_array()).map(|items| items.iter().map(|i| (i["name"].as_str().map(str::to_owned).unwrap_or_else(|| controller_name_json(&i["controller"], role)), i["weight"].as_f64().unwrap_or(100.0) as f32)).collect()).unwrap_or_default()
+        c.get("List").and_then(|l| l.as_array()).map(|items| items.iter().map(|i| (i["name"].as_str().map(str::to_owned).unwrap_or_else(|| controller_name_json(&i["controller"], role)), crate::param::list_weight(&i["weight"]).get())).collect()).unwrap_or_default()
     }
 }
 

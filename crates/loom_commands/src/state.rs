@@ -2048,6 +2048,20 @@ pub struct AppState {
     pub track_bar_selection_range: bool,
     /// Track bar > Filter > Keyable Tracks Only (off: this build's default, the reference gives none).
     pub track_bar_keyable_only: bool,
+    /// Track bar > Filter > Parameter Collector Keys: the Parameter
+    /// Collector's Show / Isolate Keys in Track Bar options reach the track
+    /// bar (on: this build's default, the reference gives none).
+    pub track_bar_collector_keys: bool,
+    /// Track bar > Filter > List Controller – Active Only: of a List
+    /// controller only the active entry's keys (off: this build's default).
+    pub track_bar_list_active_only: bool,
+    /// Track bar > Filter > List Controller – Hide Weights (off: this build's default).
+    pub track_bar_list_hide_weights: bool,
+    /// Track bar > Filter > Layer Controller – Active Only: only the active
+    /// animation layer's keys (off: this build's default).
+    pub track_bar_layer_active_only: bool,
+    /// Track bar > Filter > Layer Controller – Hide Weights (off: this build's default).
+    pub track_bar_layer_hide_weights: bool,
     /// Track bar > Configure > Snap to Frames: moved keys land on whole frames;
     /// off, they can sit between frames (on: this build's default, the reference gives none).
     pub track_bar_snap_frames: bool,
@@ -2596,6 +2610,11 @@ impl AppState {
             track_bar_selection_range: false,
             track_bar_keyable_only: false,
             track_bar_snap_frames: true,
+            track_bar_collector_keys: true,
+            track_bar_list_active_only: false,
+            track_bar_list_hide_weights: false,
+            track_bar_layer_active_only: false,
+            track_bar_layer_hide_weights: false,
             batch_optimize: Default::default(),
             show_dependencies: false,
             show_key_times: false,

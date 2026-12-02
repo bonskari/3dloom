@@ -506,6 +506,19 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
                 run(app, Command::TrackBarKeyableOnlyToggle);
                 ui.close_menu();
             }
+            for (label, on, c) in [
+                ("Parameter Collector Keys", app.state.track_bar_collector_keys, Command::TrackBarCollectorKeysToggle),
+                ("List Controller – Active Only", app.state.track_bar_list_active_only, Command::TrackBarListActiveOnlyToggle),
+                ("List Controller – Hide Weights", app.state.track_bar_list_hide_weights, Command::TrackBarListHideWeightsToggle),
+                ("Layer Controller – Active Only", app.state.track_bar_layer_active_only, Command::TrackBarLayerActiveOnlyToggle),
+                ("Layer Controller – Hide Weights", app.state.track_bar_layer_hide_weights, Command::TrackBarLayerHideWeightsToggle),
+            ] {
+                let mut on = on;
+                if ui.checkbox(&mut on, label).clicked() {
+                    run(app, c);
+                    ui.close_menu();
+                }
+            }
         });
         ui.menu_button("Configure", |ui| {
             let mut on = app.state.track_bar_frame_numbers;

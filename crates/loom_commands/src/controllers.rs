@@ -30,6 +30,7 @@ pub fn handles(c: &Command) -> bool {
             | C::SetConstraintWeight { .. }
             | C::DeleteConstraintTarget { .. }
             | C::DeleteLink { .. }
+            | C::AssignPrsController
             | C::SetLinkStartTime { .. }
             | C::SetLinkKeyMode { .. }
     )
@@ -185,7 +186,10 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         }
         C::ListSetWeight { id, track, index, weight } => list_edit(state, NodeId(id), &track, "List Set Weight", move |items| {
             let it = items.get_mut(index as usize).ok_or("no such list entry")?;
-            it["weight"] = json!(weight);
+            // Animatable: keyed under Auto Key like any parameter.
+            let mut w = loom_scene::param::list_weight(&it["weight"]);
+            w.set(weight);
+            it["weight"] = serde_json::to_value(&w).map_err(|e| e.to_string())?;
             Ok(())
         }),
         C::ListSetActive { id, track, index } => list_edit(state, NodeId(id), &track, "List Set Active", move |items| {
@@ -364,6 +368,12 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             if l.links.is_empty() {
                 c.link = None;
             }
+            Ok(())
+        }),
+        // The transform controller is Position/Rotation/Scale unless a Link
+        // Constraint replaced it: assigning it drops the link.
+        C::AssignPrsController => for_selection(state, "Assign Position/Rotation/Scale", None, |c, _, _| {
+            c.link = None;
             Ok(())
         }),
         _ => Err("not a controller command".into()),

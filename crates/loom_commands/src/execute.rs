@@ -1514,6 +1514,11 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         C::TrackBarKeyableOnlyToggle => toggle(&mut state.track_bar_keyable_only, "track_bar_keyable_only"),
         C::TrackBarShowSelectionRangeToggle => toggle(&mut state.track_bar_selection_range, "track_bar_selection_range"),
         C::TrackBarSnapToFramesToggle => toggle(&mut state.track_bar_snap_frames, "track_bar_snap_frames"),
+        C::TrackBarCollectorKeysToggle => toggle(&mut state.track_bar_collector_keys, "track_bar_collector_keys"),
+        C::TrackBarListActiveOnlyToggle => toggle(&mut state.track_bar_list_active_only, "track_bar_list_active_only"),
+        C::TrackBarListHideWeightsToggle => toggle(&mut state.track_bar_list_hide_weights, "track_bar_list_hide_weights"),
+        C::TrackBarLayerActiveOnlyToggle => toggle(&mut state.track_bar_layer_active_only, "track_bar_layer_active_only"),
+        C::TrackBarLayerHideWeightsToggle => toggle(&mut state.track_bar_layer_hide_weights, "track_bar_layer_hide_weights"),
         C::ResetLayout => {
             state.splits = crate::viewport::LayoutSplits::default();
             Ok(json!({ "x": state.splits.x, "y": state.splits.y }))
@@ -5661,8 +5666,8 @@ fn frozen_list(frozen: glam::Vec3, zero_name: &str, frozen_name: &str) -> loom_s
     use loom_scene::param::{Controller, ListItem};
     loom_scene::Param {
         controller: Controller::List(vec![
-            ListItem { name: zero_name.into(), weight: 100.0, controller: Controller::Constant(glam::Vec3::ZERO) },
-            ListItem { name: frozen_name.into(), weight: 100.0, controller: Controller::Constant(frozen) },
+            ListItem { name: zero_name.into(), weight: loom_scene::Param::new(100.0), controller: Controller::Constant(glam::Vec3::ZERO) },
+            ListItem { name: frozen_name.into(), weight: loom_scene::Param::new(100.0), controller: Controller::Constant(frozen) },
         ]),
     }
 }

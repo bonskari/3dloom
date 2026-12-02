@@ -893,6 +893,12 @@ fn animation_menu(ui: &mut egui::Ui, app: &mut LoomApp) {
             cmd(ui, app, label, Command::StartConstraintPick { kind: kind.into() });
         }
     });
+    sub(ui, app, "Transform Controllers", |ui, app| {
+        // The transform controller types: Link Constraint (pick the parent) and
+        // Position/Rotation/Scale; there is no Script controller (no scripting language).
+        cmd(ui, app, "Link Constraint", Command::StartConstraintPick { kind: "Link Constraint".into() });
+        cmd(ui, app, "Position/Rotation/Scale", Command::AssignPrsController);
+    });
     sub(ui, app, "Position Controllers", |ui, app| {
         for c in ["Position XYZ", "Bezier Position", "TCB Position", "Linear Position", "Noise Position", "Position List", "Audio Position", "Position Expression", "Spring"] {
             controller_item(ui, app, "Position", c);

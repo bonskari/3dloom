@@ -29,3 +29,139 @@ fn the_expression_evaluator_closes_with_its_spinners_panel() {
     h.spinner_after("Length");
     assert!(!h.has(Role::Button, "Paste"), "without the evaluator");
 }
+
+/// Animation > Transform Controllers: Link Constraint picks the parent with
+/// a viewport click; Position/Rotation/Scale gives the object its own
+/// transform controller back (the link is gone).
+#[test]
+fn animation_menu_transform_controllers_link_and_prs() {
+    use super::widgets::menu_path;
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [-30.0, 0.0, 0.0], size: [10.0; 3] });
+    let a = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [30.0, 0.0, 0.0], size: [10.0; 3] });
+    let b = *h.app.state.selection.iter().next().unwrap();
+    framed(&mut h);
+    h.cmd(Command::SelectNodes { ids: vec![a.0], op: loom_commands::SelectOp::Replace });
+    menu_path(&mut h, &["Animation", "Transform Controllers", "Link Constraint"]);
+    h.frames(2);
+    h.click(h.screen_of(Vec3::new(32.0, 2.0, 10.0)));
+    h.frames(2);
+    let link = |h: &Harness| h.app.state.scene.node(a).unwrap().constraints.link.clone();
+    assert_eq!(link(&h).map(|l| l.links.iter().map(|x| x.1).collect::<Vec<_>>()), Some(vec![Some(b)]), "A hangs from B");
+    menu_path(&mut h, &["Animation", "Transform Controllers", "Position/Rotation/Scale"]);
+    h.frames(2);
+    assert!(link(&h).is_none(), "Position/Rotation/Scale drops the Link Constraint");
+}
+
+/// Right-clicks the track bar at `p` and clicks the `item` check box under Filter.
+fn filter(h: &mut Harness, p: egui::Pos2, item: &str) {
+    h.run(vec![egui::Event::PointerMoved(p)]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+    h.frames(1);
+    let at = h.find(Role::Button, "Filter").center();
+    h.run(vec![egui::Event::PointerMoved(at)]);
+    h.frames(3);
+    h.click(h.find(Role::CheckBox, item).center());
+    h.frames(2);
+}
+
+fn bar_times(h: &Harness) -> Vec<f32> {
+    loom_commands::anim_cmds::selection_key_times(&h.app.state)
+}
+
+/// A Position List: the track bar shows every entry's keys and the weight
+/// keys; Filter > List Controller – Active Only leaves only the active
+/// entry's, Hide Weights drops the weight keys; a drag moves a list entry's key.
+#[test]
+fn track_bar_filter_list_controller_active_only_and_hide_weights() {
+    let mut h = Harness::new();
+    h.app.state.prefs.auto_key_default_frame = false;
+    let (y, x) = super::track_bar::keyed(&mut h, &[10, 20]);
+    let id = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::AssignController { id: id.0, track: "Position".into(), controller: "Position List".into() });
+    assert_eq!(bar_times(&h), vec![10.0, 20.0], "the list entry's keys show");
+    h.cmd(Command::ListAddController { id: id.0, track: "Position".into(), controller: "Bezier Position".into() });
+    h.cmd(Command::ListSetActive { id: id.0, track: "Position".into(), index: 1 });
+    h.cmd(Command::AutoKeyModeToggle);
+    h.cmd(Command::SetFrame { frame: 35 });
+    h.cmd(Command::MoveSelection { delta: [0.0, 5.0, 0.0], system: None });
+    h.cmd(Command::SetFrame { frame: 45 });
+    h.cmd(Command::ListSetWeight { id: id.0, track: "Position".into(), index: 1, weight: 50.0 });
+    h.cmd(Command::AutoKeyModeToggle);
+    h.cmd(Command::SetFrame { frame: 0 });
+    assert_eq!(bar_times(&h), vec![10.0, 20.0, 35.0, 45.0], "both entries' keys and the weight key");
+    filter(&mut h, egui::pos2(x(60.0), y), "List Controller – Active Only");
+    assert!(h.app.state.track_bar_list_active_only);
+    assert_eq!(bar_times(&h), vec![35.0], "only the active entry's keys");
+    filter(&mut h, egui::pos2(x(60.0), y), "List Controller – Active Only");
+    filter(&mut h, egui::pos2(x(60.0), y), "List Controller – Hide Weights");
+    assert_eq!(bar_times(&h), vec![10.0, 20.0, 35.0], "the weight key is hidden");
+    // A drag on the track bar moves the (inactive) entry's key.
+    h.drag(egui::pos2(x(10.0), y), egui::pos2(x(15.0), y));
+    assert_eq!(bar_times(&h), vec![15.0, 20.0, 35.0]);
+}
+
+/// Animation layers: the Base Layer's keys, a layer's offset keys and its
+/// weight keys all show; Layer Controller – Active Only shows the active
+/// layer's alone, Hide Weights drops the weight keys.
+#[test]
+fn track_bar_filter_layer_controller_active_only_and_hide_weights() {
+    let mut h = Harness::new();
+    h.app.state.prefs.auto_key_default_frame = false;
+    let (y, x) = super::track_bar::keyed(&mut h, &[10, 20]);
+    h.cmd(Command::EnableAnimLayers { position: true, rotation: true, scale: false });
+    h.cmd(Command::AddAnimLayer { name: Some("Layer01".into()) });
+    h.cmd(Command::AutoKeyModeToggle);
+    h.cmd(Command::SetFrame { frame: 30 });
+    h.cmd(Command::MoveSelection { delta: [0.0, 5.0, 0.0], system: None });
+    h.cmd(Command::SetFrame { frame: 40 });
+    h.cmd(Command::SetAnimLayerProperty { index: 1, name: "weight".into(), value: 50.0 });
+    h.cmd(Command::AutoKeyModeToggle);
+    h.cmd(Command::SetFrame { frame: 0 });
+    assert_eq!(bar_times(&h), vec![10.0, 20.0, 30.0, 40.0], "base, layer and weight keys");
+    filter(&mut h, egui::pos2(x(60.0), y), "Layer Controller – Active Only");
+    assert!(h.app.state.track_bar_layer_active_only);
+    assert_eq!(bar_times(&h), vec![30.0, 40.0], "Layer01 is active");
+    h.cmd(Command::SetActiveAnimLayer { index: 0 });
+    assert_eq!(bar_times(&h), vec![10.0, 20.0], "the Base Layer is active");
+    h.cmd(Command::SetActiveAnimLayer { index: 1 });
+    filter(&mut h, egui::pos2(x(60.0), y), "Layer Controller – Hide Weights");
+    assert_eq!(bar_times(&h), vec![30.0], "the weight key is hidden");
+    // The layer's key moves on the track bar.
+    h.drag(egui::pos2(x(30.0), y), egui::pos2(x(33.0), y));
+    assert_eq!(bar_times(&h), vec![33.0]);
+}
+
+/// Filter > Parameter Collector Keys: off, the Parameter Collector's Show
+/// Keys in Track Bar no longer brings the collected object's keys.
+#[test]
+fn track_bar_filter_parameter_collector_keys() {
+    let mut h = Harness::new();
+    h.app.state.prefs.auto_key_default_frame = false;
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    let a = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [40.0, 0.0, 0.0], size: [10.0; 3] });
+    let b = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::AutoKeyModeToggle);
+    for f in [10, 30] {
+        h.cmd(Command::SetFrame { frame: f });
+        h.cmd(Command::MoveSelection { delta: [5.0, 5.0, 0.0], system: None });
+    }
+    h.cmd(Command::AutoKeyModeToggle);
+    h.cmd(Command::SetFrame { frame: 0 });
+    h.cmd(Command::SelectNodes { ids: vec![a.0], op: loom_commands::SelectOp::Replace });
+    h.cmd(Command::CollectorAddParameters { params: vec![loom_commands::collector::ParamArg { id: b.0, param: "Position X".into() }], new_rollout: true });
+    h.cmd(Command::CollectorTrackBarKeys { option: "show".into(), on: true });
+    assert!(h.app.state.track_bar_collector_keys, "on by default");
+    assert_eq!(bar_times(&h), vec![10.0, 30.0], "B's keys through the Parameter Collector");
+    let xs = super::track_bar::key_xs(&h);
+    let c = h.app.color("Position Keys");
+    let y = h.shapes.iter().find_map(|s| if let egui::Shape::Rect(r) = &s.shape { (r.fill == c && r.rect.width() < 7.0).then(|| r.rect.center().y) } else { None }).expect("a key mark");
+    filter(&mut h, egui::pos2((xs[0] + xs[1]) / 2.0, y), "Parameter Collector Keys");
+    assert!(!h.app.state.track_bar_collector_keys);
+    assert!(bar_times(&h).is_empty(), "A has no keys of its own");
+    assert!(super::track_bar::key_xs(&h).is_empty());
+}

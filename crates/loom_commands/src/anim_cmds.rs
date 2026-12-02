@@ -47,6 +47,8 @@ impl KeyFilters {
             TrackOwner::Object => self.object_params,
             TrackOwner::Modifier(_) => self.modifiers,
             TrackOwner::Constraints | TrackOwner::Visibility => self.other,
+            // Set Keys keys the transform itself, not the layers' offset tracks.
+            TrackOwner::Layers => false,
         }
     }
 }
@@ -69,6 +71,30 @@ pub fn track_bar_allows(state: &AppState, t: &TrackPath) -> bool {
     if state.track_bar_keyable_only && state.scene.track_data.flags_of(&t.key()).not_keyable {
         return false;
     }
+    // Filter > Layer Controller – Active Only / Hide Weights.
+    if state.track_bar_layer_active_only || state.track_bar_layer_hide_weights {
+        if let Some(al) = state.scene.node(t.node).and_then(|n| n.anim_layers.as_ref()) {
+            match tracks::layer_of(t) {
+                Some((i, weight)) => {
+                    if (state.track_bar_layer_active_only && al.active != i + 1) || (state.track_bar_layer_hide_weights && weight) {
+                        return false;
+                    }
+                }
+                // The Base Layer is the object's own transform tracks the layers hold.
+                None if state.track_bar_layer_active_only && al.active > 0 && t.owner == TrackOwner::Transform => {
+                    let layered = match t.pointer.as_str() {
+                        "/position" => al.position,
+                        "/rotation" => al.rotation,
+                        _ => al.scale,
+                    };
+                    if layered {
+                        return false;
+                    }
+                }
+                None => {}
+            }
+        }
+    }
     match state.track_bar_filter {
         TrackBarFilter::AllKeys => true,
         TrackBarFilter::AllTransformKeys => t.owner == TrackOwner::Transform,
@@ -85,6 +111,11 @@ pub fn track_bar_allows(state: &AppState, t: &TrackPath) -> bool {
         // Loom has no material parameters to animate.
         TrackBarFilter::Material => false,
     }
+}
+
+/// Filter > List Controller – Active Only / Hide Weights: the List keys the track bar reaches.
+pub fn list_reach(state: &AppState) -> loom_scene::param::ListReach {
+    loom_scene::param::ListReach { active_only: state.track_bar_list_active_only, hide_weights: state.track_bar_list_hide_weights }
 }
 
 /// Set Key mode's pose: the history position and node versions it started from.
@@ -535,6 +566,10 @@ pub fn node_change(before: &Node, after: &Node) -> Option<Change> {
     if before.constraints != after.constraints {
         steps.push(Change::SetConstraints { id: before.id, before: Box::new(before.constraints.clone()), after: Box::new(after.constraints.clone()) });
     }
+    // Animation Layers tracks live on the node's properties.
+    if before.anim_layers != after.anim_layers {
+        steps.push(Change::SetNodeProps { id: before.id, before: Box::new(before.props()), after: Box::new(after.props()) });
+    }
     (!steps.is_empty()).then_some(Change::Group(steps))
 }
 
@@ -701,16 +736,20 @@ fn edit_track_bar(state: &mut AppState, label: &str, mut f: impl FnMut(&mut loom
         }
     }
     let comps = |t: &TrackPath| -> Vec<Option<usize>> { allowed.iter().filter(|(k, _)| *k == t.key()).map(|(_, c)| *c).collect() };
+    let reach = list_reach(state);
     edit_nodes(state, label, &ids, |t| !comps(t).is_empty(), |t, p| {
         let cs = comps(t);
-        if let Some(k) = keyed(p) {
-            f(k, &|c| cs.iter().any(|x| x.is_none_or(|x| x == c)));
-        }
+        // Every keyed set the track bar shows: the track's keys, a List's entries and weights.
+        p.keyed_sets_mut(reach, &mut |k| {
+            if k.has_keys() {
+                f(k, &|c| cs.iter().any(|x| x.is_none_or(|x| x == c)));
+            }
+        });
     })
 }
 
-/// Per node: the versions the entry was built at, and every track with its key times.
-pub type KeyTimes = ((u64, u64), Vec<(TrackPath, Vec<f32>)>);
+/// Per node: the versions (and List filters) the entry was built at, and every track with its key times.
+pub type KeyTimes = ((u64, u64, loom_scene::param::ListReach), Vec<(TrackPath, Vec<f32>)>);
 
 /// The track bar's per-node cache (repaints read it; an edit bumps the node's versions).
 #[derive(Debug, Default)]
@@ -724,7 +763,8 @@ impl Clone for KeyTimeCache {
 
 fn node_key_times(state: &AppState, id: NodeId) -> Vec<(TrackPath, Vec<f32>)> {
     let Some(n) = state.scene.node(id) else { return Vec::new() };
-    let versions = (n.version, n.geom_version);
+    let reach = list_reach(state);
+    let versions = (n.version, n.geom_version, reach);
     if let Some((v, e)) = state.key_time_cache.0.borrow().get(&id) {
         if *v == versions {
             return e.clone();
@@ -733,7 +773,7 @@ fn node_key_times(state: &AppState, id: NodeId) -> Vec<(TrackPath, Vec<f32>)> {
     let entry: Vec<(TrackPath, Vec<f32>)> = tracks::node_tracks(n)
         .into_iter()
         .map(|t| {
-            let times = tracks::read_node(n, &t).and_then(|p| p.keys().map(|k| k.tracks.iter().flat_map(|tr| tr.keys.iter().map(|k| k.time)).collect())).unwrap_or_default();
+            let times = tracks::read_node(n, &t).map(|p| p.keyed_sets(reach).into_iter().flat_map(|k| k.tracks.iter().flat_map(|tr| tr.keys.iter().map(|k| k.time))).collect()).unwrap_or_default();
             (t, times)
         })
         .collect();
@@ -747,7 +787,7 @@ fn node_key_times(state: &AppState, id: NodeId) -> Vec<(TrackPath, Vec<f32>)> {
 pub fn bar_nodes(state: &AppState) -> Vec<NodeId> {
     let mut ids: Vec<NodeId> = state.selection.iter().copied().collect();
     let tb = state.collector_track_bar;
-    if let Some(c) = state.scene.collector.current().filter(|_| tb.show || tb.show_selected) {
+    if let Some(c) = state.scene.collector.current().filter(|_| state.track_bar_collector_keys && (tb.show || tb.show_selected)) {
         for p in c.params().filter(|p| tb.show || p.selected) {
             if state.scene.node(p.node).is_some() && !ids.contains(&p.node) {
                 ids.push(p.node);
@@ -762,7 +802,7 @@ pub fn bar_nodes(state: &AppState) -> Vec<NodeId> {
 /// parameters, each its own component's. None when neither is on.
 fn collector_isolated(state: &AppState) -> Option<Vec<(TrackPath, Vec<f32>)>> {
     let tb = state.collector_track_bar;
-    if !(tb.isolate || tb.isolate_selected) {
+    if !state.track_bar_collector_keys || !(tb.isolate || tb.isolate_selected) {
         return None;
     }
     let c = state.scene.collector.current()?;

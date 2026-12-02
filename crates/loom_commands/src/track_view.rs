@@ -243,7 +243,7 @@ pub fn track_id(t: &TrackPath) -> String {
 
 fn group_of(t: &TrackPath) -> &'static str {
     match t.owner {
-        TrackOwner::Transform | TrackOwner::Constraints => "Transform",
+        TrackOwner::Transform | TrackOwner::Constraints | TrackOwner::Layers => "Transform",
         TrackOwner::Object => "Object",
         TrackOwner::Modifier(_) => "Modified Object",
         TrackOwner::Visibility => "",
@@ -285,7 +285,7 @@ pub fn tree(state: &AppState) -> Vec<TvItem> {
                 let p = tracks::read_node(n, &t)?;
                 let fl = data.flags_of(&t.key());
                 let cat = match t.owner {
-                    TrackOwner::Transform | TrackOwner::Constraints => f.transforms,
+                    TrackOwner::Transform | TrackOwner::Constraints | TrackOwner::Layers => f.transforms,
                     TrackOwner::Object => f.base_objects,
                     TrackOwner::Modifier(_) => f.modified_objects,
                     TrackOwner::Visibility => f.visibility_tracks,

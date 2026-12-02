@@ -298,12 +298,41 @@ impl<T: Animatable> SpringCtrl<T> {
     }
 }
 
-/// One entry of a List controller; `weight` is a percentage.
+/// One entry of a List controller; `weight` is a percentage (animatable).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ListItem<T> {
     pub name: String,
-    pub weight: f32,
+    #[serde(deserialize_with = "weight_de")]
+    pub weight: Param<f32>,
     pub controller: Controller<T>,
+}
+
+/// A List entry's weight: a plain number (older files) or an animatable parameter.
+fn weight_de<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Param<f32>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum W {
+        Plain(f32),
+        Param(Param<f32>),
+    }
+    Ok(match W::deserialize(d)? {
+        W::Plain(v) => Param::new(v),
+        W::Param(p) => p,
+    })
+}
+
+/// A List entry's weight from its serialised form (a number or a parameter).
+pub fn list_weight(v: &serde_json::Value) -> Param<f32> {
+    weight_de(v).unwrap_or_else(|_| Param::new(100.0))
+}
+
+/// Which keys of a List controller the track bar reaches: with
+/// `active_only` only the active entry's (the first), with `hide_weights`
+/// not the entries' weight keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ListReach {
+    pub active_only: bool,
+    pub hide_weights: bool,
 }
 
 /// How a parameter's value is produced over time.
@@ -364,11 +393,50 @@ impl<T: Animatable> Controller<T> {
                 let mut sum = vec![0.0; T::dims()];
                 for it in items {
                     for (s, c) in sum.iter_mut().zip(it.controller.comps_at(t)) {
-                        *s += it.weight / 100.0 * c;
+                        *s += it.weight.get_at(t) / 100.0 * c;
                     }
                 }
                 sum
             }
+        }
+    }
+
+    /// Every set of keyed tracks the track bar reaches in the controller:
+    /// its own keys, and a List's entries' keys and weight keys as `reach` lets through.
+    pub fn keyed_sets<'a>(&'a self, reach: ListReach, out: &mut Vec<&'a KeyedTracks>) {
+        match self {
+            Controller::Keys(k) => out.push(k),
+            Controller::List(items) => {
+                for (i, it) in items.iter().enumerate() {
+                    if reach.active_only && i > 0 {
+                        break;
+                    }
+                    it.controller.keyed_sets(reach, out);
+                    if !reach.hide_weights {
+                        it.weight.controller.keyed_sets(reach, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `keyed_sets`, to edit.
+    pub fn keyed_sets_mut(&mut self, reach: ListReach, f: &mut dyn FnMut(&mut KeyedTracks)) {
+        match self {
+            Controller::Keys(k) => f(k),
+            Controller::List(items) => {
+                for (i, it) in items.iter_mut().enumerate() {
+                    if reach.active_only && i > 0 {
+                        break;
+                    }
+                    it.controller.keyed_sets_mut(reach, f);
+                    if !reach.hide_weights {
+                        it.weight.controller.keyed_sets_mut(reach, f);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -379,7 +447,7 @@ impl<T: Animatable> Controller<T> {
             Controller::Noise(_) | Controller::Expression(_) | Controller::Audio(_) => true,
             Controller::Spring(s) => s.inner.is_animated() || !s.springs.is_empty(),
             Controller::Ring(r) => r.is_animated(),
-            Controller::List(items) => items.iter().any(|i| i.controller.is_animated()),
+            Controller::List(items) => items.iter().any(|i| i.controller.is_animated() || i.weight.is_animated()),
         }
     }
 
@@ -453,11 +521,11 @@ impl<T: Animatable> Controller<T> {
                 let mut others = vec![0.0; nc.len()];
                 for it in items.iter().skip(1) {
                     for (o, c) in others.iter_mut().zip(it.controller.comps_at(t)) {
-                        *o += it.weight / 100.0 * c;
+                        *o += it.weight.get_at(t) / 100.0 * c;
                     }
                 }
-                if let Some(first) = items.first_mut().filter(|f| f.weight != 0.0) {
-                    let w = first.weight / 100.0;
+                if let Some(first) = items.first_mut().filter(|f| f.weight.get_at(t) != 0.0) {
+                    let w = first.weight.get_at(t) / 100.0;
                     let target: Vec<f32> = nc.iter().zip(&others).map(|(v, o)| (v - o) / w).collect();
                     first.controller.set_comps(&target, t, animate);
                 }

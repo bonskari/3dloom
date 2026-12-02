@@ -164,8 +164,8 @@ fn list_sums_weighted_controllers() {
     anim::with(10.0, true, || keyed.set(10.0));
     let p: Param<f32> = Param {
         controller: Controller::List(vec![
-            ListItem { name: "Bezier Float".into(), weight: 100.0, controller: keyed.controller.clone() },
-            ListItem { name: "Bezier Float".into(), weight: 50.0, controller: Controller::Constant(4.0) },
+            ListItem { name: "Bezier Float".into(), weight: Param::new(100.0), controller: keyed.controller.clone() },
+            ListItem { name: "Bezier Float".into(), weight: Param::new(50.0), controller: Controller::Constant(4.0) },
         ]),
     };
     assert!((p.get_at(10.0) - 12.0).abs() < 1e-4);
@@ -181,4 +181,16 @@ fn old_constant_params_deserialise() {
     let back: Param<f32> = serde_json::from_str(&serde_json::to_string(&k).unwrap()).unwrap();
     assert_eq!(back, k);
     let _ = Key::default();
+}
+
+#[test]
+fn list_weights_load_from_plain_numbers_and_key_under_auto_key() {
+    let mut p: Param<f32> = serde_json::from_str(r#"{"controller":{"List":[{"name":"Bezier Float","weight":50.0,"controller":{"Constant":4.0}}]}}"#).unwrap();
+    assert!((p.get_at(0.0) - 2.0).abs() < 1e-4, "an older file's plain weight");
+    let Controller::List(items) = &mut p.controller else { panic!() };
+    anim::with(20.0, true, || items[0].weight.set(100.0));
+    assert!(items[0].weight.is_animated(), "the weight is keyed");
+    assert!((p.get_at(20.0) - 4.0).abs() < 1e-4);
+    let back: Param<f32> = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(back, p);
 }
