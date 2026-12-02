@@ -3970,7 +3970,27 @@ fn collapse_selected(state: &mut AppState, output: u32, collapse_to: u32, boolea
         let select = |state: &mut AppState, v: &[NodeId]| state.selection = v.iter().copied().collect();
         if output == 0 {
             // Modifier Stack Result: each object stays itself, as its collapsed stack.
-            let stacked: Vec<NodeId> = ids.iter().copied().filter(|id| state.scene.node(*id).is_some_and(|n| !n.modifiers.is_empty())).collect();
+            let mut stacked: Vec<NodeId> = ids.iter().copied().filter(|id| state.scene.node(*id).is_some_and(|n| !n.modifiers.is_empty())).collect();
+            // A shape whose stack still ends in a shape (Edit Spline...) becomes an Editable Spline of it.
+            let mut spline_changes = Vec::new();
+            stacked.retain(|id| {
+                let Some(n) = state.scene.node(*id) else { return false };
+                if !n.object.is_shape() {
+                    return true;
+                }
+                let v = state.scene.evaluated(*id, None).value;
+                match v.shape {
+                    Some(shape) if v.mesh.face_count() == 0 => {
+                        spline_changes.push(Change::ReplaceObject { id: *id, before: Box::new(n.object.clone()), after: Box::new(n.object.with_shape(shape)) });
+                        spline_changes.push(Change::SetStack { id: *id, before: n.modifiers.clone(), after: Vec::new() });
+                        false
+                    }
+                    _ => true,
+                }
+            });
+            if !spline_changes.is_empty() {
+                commit(state, "Collapse Selected", Change::Group(spline_changes))?;
+            }
             let bare = |state: &AppState, shape: bool| -> Vec<NodeId> {
                 ids.iter().copied().filter(|id| state.scene.node(*id).is_some_and(|n| n.modifiers.is_empty() && n.object.is_shape() == shape && if shape { n.object.spline().is_none() } else { !matches!(n.object, ObjectKind::EditablePoly(_) | ObjectKind::EditableMesh(_) | ObjectKind::EditablePatch(_)) })).collect()
             };
