@@ -46,10 +46,12 @@ pub enum ExposureKind {
     Automatic,
     Linear,
     Logarithmic,
+    /// A lighting analysis: illuminance or luminance as false colour.
+    PseudoColor,
 }
 
 impl ExposureKind {
-    pub const ALL: [ExposureKind; 4] = [ExposureKind::None, ExposureKind::Automatic, ExposureKind::Linear, ExposureKind::Logarithmic];
+    pub const ALL: [ExposureKind; 5] = [ExposureKind::None, ExposureKind::Automatic, ExposureKind::Linear, ExposureKind::Logarithmic, ExposureKind::PseudoColor];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -57,6 +59,7 @@ impl ExposureKind {
             ExposureKind::Automatic => "Automatic Exposure Control",
             ExposureKind::Linear => "Linear Exposure Control",
             ExposureKind::Logarithmic => "Logarithmic Exposure Control",
+            ExposureKind::PseudoColor => "Pseudo Color Exposure Control",
         }
     }
 }
@@ -89,6 +92,34 @@ pub struct ExposureControl {
     /// Desaturate Low Levels: dimly lit colours render as grey tones, as the
     /// eye sees no colour in dim light. Default off.
     pub desaturate_low: bool,
+    /// Pseudo Color Exposure Control's parameters.
+    pub pseudo: PseudoColor,
+}
+
+/// Pseudo Color Exposure Control: Display Type (Quantity, Style, Scale)
+/// and Display Range (Min, Max); Physical Scale is the control's own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PseudoColor {
+    /// Quantity: Luminance (light reflected off surfaces, cd/m²); off:
+    /// Illuminance (light arriving at them, lux), the default.
+    pub luminance: bool,
+    /// Style: Grayscale (black to white); off: Colored, the default.
+    pub grayscale: bool,
+    /// Scale: Linear; off: Logarithmic, the default.
+    pub linear: bool,
+    /// Display Range: values at Min or below take the first colour, at Max
+    /// or above the last.
+    pub min: Param<f32>,
+    pub max: Param<f32>,
+}
+
+impl Default for PseudoColor {
+    /// Quantity, Style and Scale as the reference states; the reference
+    /// gives no Min / Max defaults: 1 and 1000 here.
+    fn default() -> Self {
+        Self { luminance: false, grayscale: false, linear: false, min: p(1.0), max: p(1000.0) }
+    }
 }
 
 impl Default for ExposureControl {
@@ -105,6 +136,7 @@ impl Default for ExposureControl {
             color_correction: false,
             correction_color: p(Vec3::ONE),
             desaturate_low: false,
+            pseudo: PseudoColor::default(),
         }
     }
 }

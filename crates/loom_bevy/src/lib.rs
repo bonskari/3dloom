@@ -2037,8 +2037,9 @@ pub fn metering_stops(lum: &[f32], kind: ExposureKind) -> f32 {
 fn exposure_components(exposure: Option<&environment::Exposure>, metered: f32) -> (Tonemapping, ColorGrading, bool) {
     let Some(x) = exposure else { return (Tonemapping::AcesFitted, ColorGrading::default(), false) };
     let tonemapping = match x.kind {
-        // Linear maps light evenly to the display range.
-        ExposureKind::Linear => Tonemapping::None,
+        // Linear maps light evenly to the display range; Pseudo Color reads
+        // the frame's light as it is.
+        ExposureKind::Linear | ExposureKind::PseudoColor => Tonemapping::None,
         // Logarithmic compresses the highlights by luminance.
         ExposureKind::Logarithmic => Tonemapping::ReinhardLuminance,
         _ => Tonemapping::AcesFitted,

@@ -148,3 +148,22 @@ fn fbx_export_warning_manager_and_log() {
     assert!(!tail.contains("Warning: "), "{log}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Pseudo Color Exposure Control: chosen like the others; its Display Type
+/// and Display Range keep their values with undo; Max must stay above Min.
+#[test]
+fn pseudo_color_exposure_parameters() {
+    let mut s = AppState::new();
+    ok(&mut s, "Exposure Control", json!({ "kind": "PseudoColor" }));
+    let x = &s.scene.environment.exposure;
+    assert_eq!(x.kind, loom_scene::environment::ExposureKind::PseudoColor);
+    assert!(!x.pseudo.luminance && !x.pseudo.grayscale && !x.pseudo.linear, "Illuminance, Colored, Logarithmic by default");
+    ok(&mut s, "Pseudo Color Parameters", json!({ "luminance": true, "linear": true, "min": 5.0, "max": 500.0 }));
+    let p = &s.scene.environment.exposure.pseudo;
+    assert!(p.luminance && p.linear && !p.grayscale);
+    assert_eq!((p.min.get(), p.max.get()), (5.0, 500.0));
+    assert!(execute(&mut s, Command::PseudoColorParameters { luminance: None, grayscale: None, linear: None, min: Some(600.0), max: None }).is_err());
+    assert_eq!(s.scene.environment.exposure.pseudo.min.get(), 5.0, "a refused change keeps the old values");
+    ok(&mut s, "Undo", json!({}));
+    assert!(!s.scene.environment.exposure.pseudo.luminance);
+}

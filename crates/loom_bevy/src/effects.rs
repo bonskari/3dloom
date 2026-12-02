@@ -795,6 +795,10 @@ pub fn exposure_post(img: &mut RgbaImage, illuminance: Option<&RgbaImage>, x: &c
         let gain = c.map(|v| l / v.max(1e-3));
         per_pixel(img, false, |p| [p[0] * gain[0], p[1] * gain[1], p[2] * gain[2]]);
     }
+    if let Some(p) = x.pseudo {
+        pseudo_color(img, illuminance, x.physical_scale, &p);
+        return;
+    }
     if !x.desaturate_low {
         return;
     }
@@ -817,6 +821,61 @@ pub fn exposure_post(img: &mut RgbaImage, illuminance: Option<&RgbaImage>, x: &c
     }
 }
 
+/// The Pseudo Color spectrum, darkest to brightest: blue, cyan, green,
+/// yellow, orange, red.
+pub const PSEUDO_SPECTRUM: [[f32; 3]; 6] = [[0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.5, 0.0], [1.0, 0.0, 0.0]];
+
+/// Where `v` falls in the Pseudo Color display range (0 at Min or below, 1
+/// at Max or above), on the logarithmic or linear scale.
+pub fn pseudo_position(v: f32, p: &crate::environment::PseudoColorPost) -> f32 {
+    let (lo, hi) = (p.min.min(p.max), p.max.max(p.min));
+    if p.linear {
+        return ((v - lo) / (hi - lo).max(1e-9)).clamp(0.0, 1.0);
+    }
+    // Logarithmic: Min at or below zero starts a hundred-thousandth of Max up.
+    let lo = if lo > 0.0 { lo } else { hi.max(1e-6) * 1e-5 };
+    ((v.max(1e-12).ln() - lo.ln()) / (hi.max(lo * 1.000_001).ln() - lo.ln())).clamp(0.0, 1.0)
+}
+
+/// The display colour (sRGB 0–1) of range position `t`: along the spectrum,
+/// or black to white in Grayscale.
+pub fn pseudo_display(t: f32, grayscale: bool) -> [f32; 3] {
+    if grayscale {
+        return [t; 3];
+    }
+    let f = t.clamp(0.0, 1.0) * (PSEUDO_SPECTRUM.len() - 1) as f32;
+    let i = (f.floor() as usize).min(PSEUDO_SPECTRUM.len() - 2);
+    let k = f - i as f32;
+    let (a, b) = (PSEUDO_SPECTRUM[i], PSEUDO_SPECTRUM[i + 1]);
+    [0, 1, 2].map(|j| a[j] + (b[j] - a[j]) * k)
+}
+
+/// Pseudo Color: every surface pixel shows its illuminance (lux, from the
+/// lighting pass: 1.0 is `physical_scale` lux) or its luminance (cd/m²:
+/// the frame's linear light × Physical Scale / π) as a spectrum or grey
+/// colour. Background pixels stay.
+fn pseudo_color(img: &mut RgbaImage, illuminance: Option<&RgbaImage>, physical_scale: f32, p: &crate::environment::PseudoColorPost) {
+    let lit = illuminance.filter(|l| l.dimensions() == img.dimensions());
+    if !p.luminance && lit.is_none() {
+        return;
+    }
+    let scale = physical_scale.max(1e-6);
+    let source: Vec<[u8; 4]> = match (p.luminance, lit) {
+        (false, Some(l)) => l.pixels().map(|q| q.0).collect(),
+        _ => img.pixels().map(|q| q.0).collect(),
+    };
+    for (px, q) in img.pixels_mut().zip(source) {
+        if px.0[3] == 0 {
+            continue;
+        }
+        // Display-gamma 8-bit back to linear light.
+        let linear = luma(to_f(q).map(|v| v.powf(2.2)));
+        let v = if p.luminance { linear * scale / std::f32::consts::PI } else { linear * scale };
+        let c = pseudo_display(pseudo_position(v, p), p.grayscale);
+        px.0 = [to_u8(c[0]), to_u8(c[1]), to_u8(c[2]), px.0[3]];
+    }
+}
+
 #[cfg(test)]
 mod exposure_tests {
     use super::*;
@@ -834,11 +893,53 @@ mod exposure_tests {
             physical_scale: 1500.0,
             correction: None,
             desaturate_low: false,
+            pseudo: None,
         }
     }
 
     fn one(c: [u8; 4]) -> RgbaImage {
         RgbaImage::from_pixel(1, 1, image::Rgba(c))
+    }
+
+    /// Pseudo Color: illuminance (lighting pass × Physical Scale, lux) maps
+    /// along the spectrum between Min and Max, logarithmic by default;
+    /// Grayscale runs black to white; Luminance reads the frame itself.
+    #[test]
+    fn pseudo_color_maps_illuminance_to_the_spectrum() {
+        use crate::environment::PseudoColorPost;
+        let mut x = exposure();
+        x.kind = ExposureKind::PseudoColor;
+        x.physical_scale = 1000.0;
+        let p = PseudoColorPost { luminance: false, grayscale: false, linear: false, min: 1.0, max: 1000.0 };
+        x.pseudo = Some(p);
+        assert!(x.post() && x.needs_illuminance());
+        let run = |x: &Exposure, lit: u8, frame: [u8; 4]| {
+            let mut img = one(frame);
+            exposure_post(&mut img, Some(&one([lit, lit, lit, 255])), x);
+            img.get_pixel(0, 0).0
+        };
+        // Full lighting is 1000 lux = Max: red. None: Min or below, blue.
+        assert_eq!(run(&x, 255, [90, 90, 90, 255]), [255, 0, 0, 255]);
+        assert_eq!(run(&x, 0, [90, 90, 90, 255]), [0, 0, 255, 255]);
+        // Lighting 61 is 0.043 linear × 1000 ≈ 43 lux: past half way on the log scale, between
+        // green and yellow; on the linear scale near the start (blue-cyan).
+        let mid = run(&x, 61, [90, 90, 90, 255]);
+        assert!(mid[1] > 200 && mid[2] < 40, "log mid is green-yellow: {mid:?}");
+        let lin = Exposure { pseudo: Some(PseudoColorPost { linear: true, ..p }), ..x };
+        let low = run(&lin, 61, [90, 90, 90, 255]);
+        assert!(low[2] > 200 && low[0] < 10, "linear: near Min, blue: {low:?}");
+        // Grayscale: Max is white.
+        let grey = Exposure { pseudo: Some(PseudoColorPost { grayscale: true, ..p }), ..x };
+        assert_eq!(run(&grey, 255, [90, 90, 90, 255]), [255, 255, 255, 255]);
+        // Background (alpha 0) is left alone.
+        assert_eq!(run(&x, 255, [10, 20, 30, 0]), [10, 20, 30, 0]);
+        // Luminance: the frame's own light; white × 1000 / π ≈ 318 cd/m².
+        let lum = Exposure { pseudo: Some(PseudoColorPost { luminance: true, ..p }), ..x };
+        assert!(!lum.needs_illuminance());
+        let mut img = one([255, 255, 255, 255]);
+        exposure_post(&mut img, None, &lum);
+        let c = img.get_pixel(0, 0).0;
+        assert!(c[0] == 255 && c[2] == 0 && c[1] > 60, "orange-ish, below Max: {c:?}");
     }
 
     /// Both off, nothing changes and no illuminance is wanted.

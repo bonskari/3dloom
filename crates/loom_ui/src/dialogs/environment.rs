@@ -306,6 +306,10 @@ fn exposure_rollout(ui: &mut egui::Ui, app: &mut LoomApp, x: &loom_scene::enviro
             return;
         }
         ui.label(egui::RichText::new(format!("{} Parameters", x.kind.label())).strong());
+        if x.kind == ExposureKind::PseudoColor {
+            pseudo_color_rollout(ui, app, x);
+            return;
+        }
         egui::Grid::new("env_exposure_params").num_columns(2).show(ui, |ui| {
             let bright_max = if x.kind == ExposureKind::Logarithmic { 200.0 } else { 100.0 };
             if let Some(v) = spin(ui, app, "Brightness:", x.brightness.get(), 0.0..=bright_max, 0.5) {
@@ -315,6 +319,7 @@ fn exposure_rollout(ui: &mut egui::Ui, app: &mut LoomApp, x: &loom_scene::enviro
                 run(app, "Exposure Control", json!({ "contrast": v }));
             }
             match x.kind {
+                ExposureKind::PseudoColor => {}
                 ExposureKind::Logarithmic => {
                     if let Some(v) = spin(ui, app, "Mid Tones:", x.mid_tones.get(), 0.01..=20.0, 0.01) {
                         run(app, "Exposure Control", json!({ "mid_tones": v }));
@@ -343,6 +348,55 @@ fn exposure_rollout(ui: &mut egui::Ui, app: &mut LoomApp, x: &loom_scene::enviro
         if ui.checkbox(&mut d, "Desaturate Low Levels").changed() {
             run(app, "Exposure Control", json!({ "desaturate_low": d }));
         }
+    });
+}
+
+/// Pseudo Color Exposure Control: Display Type (Quantity, Style, Scale),
+/// Display Range (Min, Max), Physical Scale and the spectrum bar.
+fn pseudo_color_rollout(ui: &mut egui::Ui, app: &mut LoomApp, x: &loom_scene::environment::ExposureControl) {
+    let p = &x.pseudo;
+    let pick = |ui: &mut egui::Ui, app: &mut LoomApp, label: &str, id: &str, on: bool, names: [&str; 2], field: &str| {
+        ui.label(label);
+        egui::ComboBox::from_id_salt(id).width(120.0).selected_text(names[on as usize]).show_ui(ui, |ui| {
+            for (i, n) in names.iter().enumerate() {
+                if ui.selectable_label(on == (i == 1), *n).clicked() {
+                    run(app, "Pseudo Color Parameters", json!({ field: i == 1 }));
+                }
+            }
+        });
+        ui.end_row();
+    };
+    ui.label("Display Type");
+    egui::Grid::new("env_pseudo_type").num_columns(2).show(ui, |ui| {
+        pick(ui, app, "Quantity:", "env_pseudo_quantity", p.luminance, ["Illuminance", "Luminance"], "luminance");
+        pick(ui, app, "Style:", "env_pseudo_style", p.grayscale, ["Colored", "Grayscale"], "grayscale");
+        pick(ui, app, "Scale:", "env_pseudo_scale", p.linear, ["Logarithmic", "Linear"], "linear");
+    });
+    ui.label("Display Range");
+    egui::Grid::new("env_pseudo_range").num_columns(2).show(ui, |ui| {
+        if let Some(v) = spin(ui, app, "Min.:", p.min.get(), 0.0..=1_000_000.0, 1.0) {
+            run(app, "Pseudo Color Parameters", json!({ "min": v }));
+        }
+        if let Some(v) = spin(ui, app, "Max.:", p.max.get(), 0.0..=1_000_000.0, 1.0) {
+            run(app, "Pseudo Color Parameters", json!({ "max": v }));
+        }
+        if let Some(v) = spin(ui, app, "Physical Scale:", x.physical_scale.get(), 0.001..=200_000.0, 1.0) {
+            run(app, "Exposure Control", json!({ "physical_scale": v }));
+        }
+    });
+    // The spectrum bar: the colours the render uses from Min to Max.
+    let (r, _) = ui.allocate_exact_size(egui::vec2(240.0, 14.0), egui::Sense::hover());
+    let steps = 48;
+    for i in 0..steps {
+        let c = loom_bevy::effects::pseudo_display((i as f32 + 0.5) / steps as f32, p.grayscale);
+        let x0 = r.left() + r.width() * i as f32 / steps as f32;
+        let cell = egui::Rect::from_min_max(egui::pos2(x0, r.top()), egui::pos2(x0 + r.width() / steps as f32 + 0.5, r.bottom()));
+        ui.painter().rect_filled(cell, 0.0, egui::Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8));
+    }
+    ui.horizontal(|ui| {
+        ui.label(format!("{}", p.min.get()));
+        ui.label(if p.luminance { "cd/m²" } else { "lux" });
+        ui.label(format!("{}", p.max.get()));
     });
 }
 

@@ -408,3 +408,34 @@ fn exposure_control_checkboxes_tick_color_correction_and_desaturation() {
     h.frames(2);
     assert!(h.text_rects("Desaturate Low Levels").is_empty(), "no control, no parameters");
 }
+
+/// Pseudo Color Exposure Control from the drop-down shows its Display Type
+/// in place of Brightness / Contrast; Quantity > Luminance and Style >
+/// Grayscale are picked from their lists.
+#[test]
+fn pseudo_color_exposure_control_display_type() {
+    let mut h = Harness::new();
+    h.key(egui::Key::Num8);
+    h.frames(2);
+    let win = window(&h, TITLE);
+    click_text(&mut h, ExposureKind::None.label(), win, 0.0);
+    let full = h.screen;
+    click_text(&mut h, ExposureKind::PseudoColor.label(), full, 0.0);
+    assert_eq!(h.app.state.scene.environment.exposure.kind, ExposureKind::PseudoColor);
+    h.frames(12);
+    click_text(&mut h, "Common Parameters", win, 0.0);
+    h.frames(12);
+    let win = window(&h, TITLE);
+    assert!(h.text_rect("Brightness:", win).is_none(), "Pseudo Color has no Brightness");
+    click_text(&mut h, "Illuminance", win, 0.0);
+    h.frames(2);
+    click_text(&mut h, "Luminance", full, 0.0);
+    assert!(h.app.state.scene.environment.exposure.pseudo.luminance, "{}", h.app.state.status_prompt);
+    h.frames(12);
+    let win = window(&h, TITLE);
+    click_text(&mut h, "Colored", win, 0.0);
+    h.frames(2);
+    click_text(&mut h, "Grayscale", full, 0.0);
+    assert!(h.app.state.scene.environment.exposure.pseudo.grayscale);
+    assert!(h.text_rect("cd/m²", win).is_some(), "the spectrum bar's unit follows the quantity");
+}

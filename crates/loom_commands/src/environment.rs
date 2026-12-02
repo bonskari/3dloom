@@ -40,6 +40,7 @@ pub fn handles(c: &C) -> bool {
             | C::EnvironmentSettings { .. }
             | C::ExposureControl { .. }
             | C::ExposureRenderPreview
+            | C::PseudoColorParameters { .. }
             | C::AddAtmosphere { .. }
             | C::DeleteAtmosphere { .. }
             | C::AtmosphereEntry { .. }
@@ -231,6 +232,25 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             }
             commit(state, "Exposure Control", e)?;
             Ok(serde_json::to_value(&state.scene.environment.exposure).unwrap_or(Value::Null))
+        }
+        C::PseudoColorParameters { luminance, grayscale, linear, min, max } => {
+            let p = &mut e.exposure.pseudo;
+            if let Some(v) = luminance {
+                p.luminance = v;
+            }
+            if let Some(v) = grayscale {
+                p.grayscale = v;
+            }
+            if let Some(v) = linear {
+                p.linear = v;
+            }
+            set_opt(&mut p.min, min.map(|v| range("min", v, 0.0, 1_000_000.0)).transpose()?);
+            set_opt(&mut p.max, max.map(|v| range("max", v, 0.0, 1_000_000.0)).transpose()?);
+            if p.max.get() <= p.min.get() {
+                return Err(format!("Max ({}) must be above Min ({})", p.max.get(), p.min.get()));
+            }
+            commit(state, "Pseudo Color Parameters", e)?;
+            Ok(serde_json::to_value(&state.scene.environment.exposure.pseudo).unwrap_or(Value::Null))
         }
         C::ExposureRenderPreview => {
             let mut settings = state.scene.render.clone();

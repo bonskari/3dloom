@@ -21,19 +21,33 @@ pub struct Exposure {
     /// Color Correction: the colour that is to come out white (None: off).
     pub correction: Option<[f32; 3]>,
     pub desaturate_low: bool,
+    /// Pseudo Color: the false colour mapping of the finished frame.
+    pub pseudo: Option<PseudoColorPost>,
+}
+
+/// Pseudo Color Exposure Control at one frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PseudoColorPost {
+    pub luminance: bool,
+    pub grayscale: bool,
+    pub linear: bool,
+    pub min: f32,
+    pub max: f32,
 }
 
 impl Exposure {
     /// Whether a finished frame still needs an exposure step of its own
-    /// (Color Correction or Desaturate Low Levels); off, these cost nothing.
+    /// (Color Correction, Desaturate Low Levels or Pseudo Color); off,
+    /// these cost nothing.
     pub fn post(&self) -> bool {
-        self.correction.is_some() || self.desaturate_low
+        self.correction.is_some() || self.desaturate_low || self.pseudo.is_some()
     }
 
     /// Whether the step needs the frame's illuminance (Desaturate Low Levels
-    /// judges dim light by it, so it is rendered only then).
+    /// judges dim light by it, Pseudo Color shows it), so it is rendered
+    /// only then.
     pub fn needs_illuminance(&self) -> bool {
-        self.desaturate_low
+        self.desaturate_low || self.pseudo.is_some_and(|p| !p.luminance)
     }
 
     /// Automatic and Linear sample the rendered image's brightness.
@@ -47,7 +61,7 @@ impl Exposure {
     pub fn stops(&self) -> f32 {
         match self.kind {
             ExposureKind::Logarithmic => (self.brightness - 50.0) / 50.0,
-            ExposureKind::None => 0.0,
+            ExposureKind::None | ExposureKind::PseudoColor => 0.0,
             _ => (self.brightness - 50.0) / 25.0 + self.exposure_value,
         }
     }
@@ -278,6 +292,13 @@ impl EnvSettings {
             physical_scale: x.physical_scale.get_at(t),
             correction: x.color_correction.then(|| x.correction_color.get_at(t).to_array()),
             desaturate_low: x.desaturate_low,
+            pseudo: (x.kind == ExposureKind::PseudoColor).then(|| PseudoColorPost {
+                luminance: x.pseudo.luminance,
+                grayscale: x.pseudo.grayscale,
+                linear: x.pseudo.linear,
+                min: x.pseudo.min.get_at(t),
+                max: x.pseudo.max.get_at(t),
+            }),
         });
         let mut fogs = Vec::new();
         let mut fog_gizmo_ids = Vec::new();
