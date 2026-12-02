@@ -170,7 +170,48 @@ pub fn add_custom_attributes(ctx: &egui::Context, app: &mut LoomApp, open: &mut 
     ctx.data_mut(|d| d.insert_temp(fid, f));
 }
 
+/// The Notes dialog's parameter and its texts being edited.
+#[derive(Clone, PartialEq)]
+struct NotesForm {
+    node: NodeId,
+    attr: String,
+    name: String,
+    url: String,
+    notes: String,
+}
+
+fn notes_id() -> egui::Id {
+    egui::Id::new("parameter_collector_notes")
+}
+
+/// Parameter Collector > Notes for one parameter: Parameter Name (shown in
+/// Parameter Collector instead of the parameter's own), URL with Go, and
+/// Notes. A field's text is kept when it loses the focus or the dialog closes.
+fn notes_dialog(ctx: &egui::Context, app: &mut LoomApp) {
+    let Some(mut f) = ctx.data(|d| d.get_temp::<Option<NotesForm>>(notes_id())).flatten() else { return };
+    let mut open = true;
+    let mut commit = false;
+    egui::Window::new("Notes").id(notes_id()).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+        ui.label("Parameter Name:");
+        commit |= ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(260.0).hint_text(f.attr.as_str())).lost_focus();
+        ui.label("URL:");
+        ui.horizontal(|ui| {
+            commit |= ui.add(egui::TextEdit::singleline(&mut f.url).desired_width(220.0)).lost_focus();
+            if ui.add_enabled(!f.url.trim().is_empty(), egui::Button::new("Go")).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(f.url.trim()));
+            }
+        });
+        ui.label("Notes:");
+        commit |= ui.add(egui::TextEdit::multiline(&mut f.notes).desired_width(260.0).desired_rows(4)).lost_focus();
+    });
+    if commit || !open {
+        let _ = app.dispatch(Command::SetParameterNotes { id: f.node.0, name: f.attr.clone(), display_name: Some(f.name.clone()), url: Some(f.url.clone()), notes: Some(f.notes.clone()) });
+    }
+    ctx.data_mut(|d| d.insert_temp(notes_id(), open.then_some(f)));
+}
+
 pub fn parameter_collector(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
+    notes_dialog(ctx, app);
     egui::Window::new("Parameter Collector").open(open).resizable(true).default_width(360.0).show(ctx, |ui| {
         let ids: Vec<NodeId> = app.state.selection.iter().copied().collect();
         if ids.is_empty() {
@@ -179,6 +220,7 @@ pub fn parameter_collector(ctx: &egui::Context, app: &mut LoomApp, open: &mut bo
         for id in ids {
             let Some(n) = app.state.scene.node(id) else { continue };
             let name = n.name.clone();
+            let name_of = name.clone();
             let attrs = n.custom_attributes.clone();
             ui.label(egui::RichText::new(name).strong());
             if attrs.is_empty() {
@@ -186,7 +228,14 @@ pub fn parameter_collector(ctx: &egui::Context, app: &mut LoomApp, open: &mut bo
             }
             for a in attrs {
                 ui.horizontal(|ui| {
-                    ui.label(&a.name);
+                    // The Select Parameter button: a right-click opens its Notes.
+                    let sel = ui.small_button(" ").on_hover_text("Right-click: Notes");
+                    if sel.secondary_clicked() {
+                        let form = NotesForm { node: id, attr: a.name.clone(), name: a.display_name.clone(), url: a.url.clone(), notes: a.notes.clone() };
+                        ui.ctx().data_mut(|d| d.insert_temp(notes_id(), Some(form)));
+                    }
+                    let shown = if a.display_name.is_empty() { a.name.clone() } else { a.display_name.clone() };
+                    ui.label(shown).on_hover_text(format!("{} ({})", a.name, name_of));
                     let mut v = a.value;
                     let changed = match a.attr_type.as_str() {
                         "boolean" => {

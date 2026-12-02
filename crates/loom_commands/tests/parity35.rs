@@ -87,3 +87,24 @@ fn follow_bank_keys_rotation_along_the_motion() {
     execute(&mut s, Command::UndoSceneOperation).unwrap();
     assert!(rot_at(&s, 10.0).x.abs() < 1.0, "one undo step takes the bank away");
 }
+
+/// Parameter Collector Notes: kept on the custom attribute, through a save,
+/// and when the attribute is added again.
+#[test]
+fn parameter_notes_are_kept_with_the_attribute() {
+    let mut s = AppState::new();
+    let id = execute(&mut s, Command::CreatePrimitive { kind: loom_commands::PrimitiveKind::Box, position: [0.0; 3], size: [4.0; 3] }).unwrap()["id"].as_u64().unwrap_or_else(|| s.selection.iter().next().unwrap().0);
+    ok(&mut s, "Add Custom Attribute", json!({ "id": id, "name": "Wiggle", "attr_type": "float", "value": 1.0, "min": 0.0, "max": 5.0 }));
+    ok(&mut s, "Set Parameter Notes", json!({ "id": id, "name": "Wiggle", "display_name": " Shake ", "url": "https://example.org/rig", "notes": "drives the jitter" }));
+    assert!(err(&mut s, "Set Parameter Notes", json!({ "id": id, "name": "Nope", "notes": "x" })).contains("no custom attribute"));
+    // Added again (new range): the notes stay.
+    ok(&mut s, "Add Custom Attribute", json!({ "id": id, "name": "Wiggle", "attr_type": "float", "value": 2.0, "min": 0.0, "max": 9.0 }));
+    let path = std::env::temp_dir().join(format!("loom-p35-notes-{}.loom", std::process::id()));
+    execute(&mut s, Command::SaveFileAs { path: Some(path.to_string_lossy().into()) }).unwrap();
+    let mut t = AppState::new();
+    execute(&mut t, Command::OpenFile { path: Some(path.to_string_lossy().into()) }).unwrap();
+    let _ = std::fs::remove_file(&path);
+    let n = t.scene.nodes().find(|n| !n.custom_attributes.is_empty()).expect("the box");
+    let a = &n.custom_attributes[0];
+    assert_eq!((a.display_name.as_str(), a.url.as_str(), a.notes.as_str(), a.max), ("Shake", "https://example.org/rig", "drives the jitter", 9.0));
+}

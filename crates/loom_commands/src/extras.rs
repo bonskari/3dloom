@@ -628,6 +628,7 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         }
         C::SetCustomAttribute { id, name, value } => set_custom_attribute(state, NodeId(id), &name, value),
         C::DeleteCustomAttribute { id, name } => delete_custom_attribute(state, NodeId(id), &name),
+        C::SetParameterNotes { id, name, display_name, url, notes } => set_parameter_notes(state, NodeId(id), &name, display_name, url, notes),
         C::CreateContainer { name, path } => create_container(state, name, path),
         C::SaveContainer { id, path } => save_container(state, id.map(NodeId), path),
         C::UnloadContainer { id } => unload_container(state, id.map(NodeId)),
@@ -1278,9 +1279,13 @@ fn add_custom_attribute(
             value: value.clamp(min.min(max), min.max(max)),
             min: min.min(max),
             max: min.max(max),
+            display_name: String::new(),
+            url: String::new(),
+            notes: String::new(),
         };
         if let Some(existing) = after.custom_attributes.iter_mut().find(|a| a.name.eq_ignore_ascii_case(&name)) {
-            *existing = attr;
+            // Its notes stay.
+            *existing = loom_scene::CustomAttribute { display_name: std::mem::take(&mut existing.display_name), url: std::mem::take(&mut existing.url), notes: std::mem::take(&mut existing.notes), ..attr };
         } else {
             after.custom_attributes.push(attr);
         }
@@ -1308,6 +1313,29 @@ fn set_custom_attribute(state: &mut AppState, id: NodeId, name: &str, value: f32
     commit(state, "Set Custom Attribute", Change::SetNodeProps { id, before: Box::new(before), after: Box::new(after) })?;
     sync_parameter_wires(state);
     Ok(json!({ "id": id.0, "name": name, "value": final_val }))
+}
+
+/// Parameter Collector > Notes for custom attribute `name` of `id`: the
+/// name Parameter Collector shows, a URL and comments (omitted: kept).
+fn set_parameter_notes(state: &mut AppState, id: NodeId, name: &str, display_name: Option<String>, url: Option<String>, notes: Option<String>) -> Result<Value, String> {
+    let node = state.scene.node(id).ok_or_else(|| missing(id))?;
+    let before = node.props();
+    let mut after = before.clone();
+    let attr = after.custom_attributes.iter_mut().find(|a| a.name.eq_ignore_ascii_case(name)).ok_or_else(|| format!("{} has no custom attribute {name:?}", node.name))?;
+    if let Some(v) = display_name {
+        attr.display_name = v.trim().to_owned();
+    }
+    if let Some(v) = url {
+        attr.url = v.trim().to_owned();
+    }
+    if let Some(v) = notes {
+        attr.notes = v;
+    }
+    if after == before {
+        return Ok(json!({ "id": id.0, "name": name }));
+    }
+    commit(state, "Parameter Notes", Change::SetNodeProps { id, before: Box::new(before), after: Box::new(after) })?;
+    Ok(json!({ "id": id.0, "name": name }))
 }
 
 fn delete_custom_attribute(state: &mut AppState, id: NodeId, name: &str) -> Result<Value, String> {

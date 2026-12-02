@@ -2391,6 +2391,7 @@ commands! {
     ParameterCollector => "Parameter Collector", MainUI, "Animation > Parameter Collector (Alt+2): open the Parameter Collector window.";
     AddCustomAttribute => "Add Custom Attribute", Loom, "Animation > Add Custom Attributes: add a custom attribute (`name`, `attr_type` \"float\"|\"integer\"|\"boolean\", `value`, `min`, `max`) to `id` (or the selection)." { id: Option<u64>, name: String, attr_type: Option<String>, value: Option<f32>, min: Option<f32>, max: Option<f32> };
     SetCustomAttribute => "Set Custom Attribute", Loom, "Set custom attribute `name` on node `id` to `value`." { id: u64, name: String, value: f32 };
+    SetParameterNotes => "Set Parameter Notes", Loom, "Parameter Collector > Notes (right-click a parameter's select button) for custom attribute `name` of node `id`: Parameter Name (the name Parameter Collector shows; empty: its own), URL and Notes; omitted fields keep their text." { id: u64, name: String, display_name: Option<String>, url: Option<String>, notes: Option<String> };
     DeleteCustomAttribute => "Delete Custom Attribute", Loom, "Remove custom attribute `name` from node `id`." { id: u64, name: String };
     CreateContainer => "Create Container", MainUI, "Tools > Containers > Create Container from Selection: wrap the selected objects in a Container node." { name: Option<String>, path: Option<String> };
     SaveContainer => "Save Container", Loom, "Tools > Containers > Save Container: save the selected Container to its definition file (`path`)." { id: Option<u64>, path: Option<String> };

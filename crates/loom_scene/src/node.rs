@@ -2345,6 +2345,14 @@ pub struct CustomAttribute {
     pub value: f32,
     pub min: f32,
     pub max: f32,
+    /// Parameter Collector > Notes: the name Parameter Collector shows
+    /// (empty: `name`), a URL and comments.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
 }
 
 /// Container metadata (`Tools > Containers`).
