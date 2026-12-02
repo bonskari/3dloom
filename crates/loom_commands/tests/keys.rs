@@ -164,13 +164,13 @@ fn next_previous_key_step_over_selection_keys() {
 fn track_bar_move_copy_delete_keys() {
     let mut s = AppState::new();
     let b = auto_keyed_box(&mut s);
-    execute(&mut s, Command::MoveKeysInTime { from: 10, to: 10, delta: 5 }).unwrap();
+    execute(&mut s, Command::MoveKeysInTime { from: 10.0, to: 10.0, delta: 5.0 }).unwrap();
     assert_eq!(pos_keys(&s, b)[0], vec![0.0, 15.0, 30.0]);
     let x15 = s.scene.node(b).unwrap().transform.position.get_at(15.0).x;
     assert!((x15 - 20.0).abs() < 1e-4);
-    execute(&mut s, Command::CopyKeys { from: 15, to: 15, delta: 25 }).unwrap();
+    execute(&mut s, Command::CopyKeys { from: 15.0, to: 15.0, delta: 25.0 }).unwrap();
     assert_eq!(pos_keys(&s, b)[0], vec![0.0, 15.0, 30.0, 40.0]);
-    execute(&mut s, Command::DeleteKeys { from: 14, to: 31 }).unwrap();
+    execute(&mut s, Command::DeleteKeys { from: 14.0, to: 31.0 }).unwrap();
     assert_eq!(pos_keys(&s, b)[0], vec![0.0, 40.0]);
     execute(&mut s, Command::UndoSceneOperation).unwrap();
     assert_eq!(pos_keys(&s, b)[0], vec![0.0, 15.0, 30.0, 40.0]);

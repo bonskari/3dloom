@@ -14,9 +14,12 @@ use loom_commands::Command;
 /// Track bar key selection and drag, kept between frames.
 #[derive(Debug, Clone, Default)]
 pub struct TrackBarState {
-    pub selected: Vec<i32>,
+    /// The selected keys' times in frames (between frames once Snap to Frames is off).
+    pub selected: Vec<f32>,
     pub drag_from: Option<f32>,
-    pub menu_frame: Option<i32>,
+    /// The time of the key a key drag grabbed (Snap to Frames lands it on a whole frame).
+    pub drag_key: f32,
+    pub menu_frame: Option<f32>,
     /// The open Create Key dialog.
     pub create_key: Option<CreateKeyDialog>,
     /// The frame a right-drag on the slider started on.
@@ -30,8 +33,8 @@ pub struct TrackBarState {
     /// The pointer is over the track bar (Delete removes its selected keys).
     pub hovered: bool,
     /// A selection range bar drag: the part grabbed (0 start, 1 end, 2 the
-    /// whole bar), the selected frames' first and last and the frame it started on.
-    pub range_drag: Option<(u8, (i32, i32), f32)>,
+    /// whole bar), the selected keys' first and last time and the frame it started on.
+    pub range_drag: Option<(u8, (f32, f32), f32)>,
 }
 
 /// Create Key: copy the pose at Source Time to keys at Destination Time.
@@ -206,28 +209,34 @@ fn selection_range(ui: &mut egui::Ui, app: &mut LoomApp, tb: &mut TrackBarState,
         tb.range_drag = None;
         return;
     }
-    let lo = *tb.selected.iter().min().unwrap_or(&0);
-    let hi = *tb.selected.iter().max().unwrap_or(&0);
+    let lo = tb.selected.iter().copied().fold(f32::INFINITY, f32::min);
+    let hi = tb.selected.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let snap = app.state.track_bar_snap_frames;
     if resp.drag_started() {
         // From where the button went down, not where the drag was recognised.
         if let Some(p) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
-            let (xl, xh) = (x_of(lo as f32), x_of(hi as f32));
+            let (xl, xh) = (x_of(lo), x_of(hi));
             let part = if (p.x - xl).abs() <= 5.0 { 0 } else if (p.x - xh).abs() <= 5.0 { 1 } else if p.x > xl && p.x < xh { 2 } else { 3 };
             tb.range_drag = (part < 3).then_some((part, (lo, hi), f_of(p.x)));
         }
     }
     // The span shown: as dragged so far.
-    let span = |tb: &TrackBarState| -> (i32, i32) {
+    // Snap to Frames: a dragged end lands on a whole frame, the whole bar moves by whole frames.
+    let span = |tb: &TrackBarState| -> (f32, f32) {
         let (Some((part, (a, b), from)), Some(p)) = (tb.range_drag, resp.interact_pointer_pos()) else { return (lo, hi) };
-        let d = (f_of(p.x) - from).round() as i32;
+        let d = f_of(p.x) - from;
+        let on = |v: f32| if snap { v.round() } else { v };
         match part {
-            0 => ((a + d).min(b - 1), b),
-            1 => (a, (b + d).max(a + 1)),
-            _ => (a + d, b + d),
+            0 => (on(a + d).min(b - 1.0), b),
+            1 => (a, on(b + d).max(a + 1.0)),
+            _ => {
+                let d = if snap { d.round() } else { d };
+                (a + d, b + d)
+            }
         }
     };
     let (s, e) = span(tb);
-    let r = egui::Rect::from_x_y_ranges(x_of(s as f32) - 3.0..=x_of(e as f32) + 3.0, bar.y_range());
+    let r = egui::Rect::from_x_y_ranges(x_of(s) - 3.0..=x_of(e) + 3.0, bar.y_range());
     painter.rect_filled(r, 1.0, app.color("Selected Keys"));
     for x in [r.min.x + 1.5, r.max.x - 1.5] {
         painter.line_segment([egui::pos2(x, r.min.y), egui::pos2(x, r.max.y)], egui::Stroke::new(2.0_f32, egui::Color32::from_gray(30)));
@@ -235,8 +244,14 @@ fn selection_range(ui: &mut egui::Ui, app: &mut LoomApp, tb: &mut TrackBarState,
     if resp.drag_stopped() && tb.range_drag.take().is_some() && (s, e) != (lo, hi) {
         let frames = tb.selected.clone();
         run(app, Command::RescaleKeysInTime { frames: frames.clone(), start: s, end: e });
-        tb.selected = frames.iter().map(|f| (s as f32 + (*f - lo) as f32 * (e - s) as f32 / (hi - lo) as f32).round() as i32).collect();
-        tb.selected.dedup();
+        tb.selected = frames
+            .iter()
+            .map(|f| {
+                let v = s + (*f - lo) * (e - s) / (hi - lo);
+                if snap { v.round() } else { v }
+            })
+            .collect();
+        tb.selected.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
     }
 }
 
@@ -276,15 +291,24 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
     let kinds = loom_commands::anim_cmds::selection_key_kinds(&app.state);
     let times: Vec<f32> = kinds.iter().map(|(t, _)| *t).collect();
     let mut tb = app.track_bar.clone();
-    tb.selected.retain(|s| times.iter().any(|t| (*t - *s as f32).abs() < 0.5));
+    tb.selected.retain(|s| times.iter().any(|t| (*t - *s).abs() < 1e-3));
     tb.hovered = resp.hovered();
     // A right-click during a key drag cancels it: the keys stay where they were.
     if tb.drag_from.is_some() && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary)) {
         tb.drag_from = None;
     }
-    let drag_dt = tb.drag_from.zip(resp.interact_pointer_pos()).map(|(a, p)| (f_of(p.x) - a).round()).unwrap_or(0.0);
+    // Snap to Frames: the grabbed key lands on a whole frame (the others keep their distance to it); off, keys can sit between frames.
+    let snap = app.state.track_bar_snap_frames;
+    let drag_dt = tb
+        .drag_from
+        .zip(resp.interact_pointer_pos())
+        .map(|(a, p)| {
+            let d = f_of(p.x) - a;
+            if snap { (tb.drag_key + d).round() - tb.drag_key } else { d }
+        })
+        .unwrap_or(0.0);
     for (t, k) in &kinds {
-        let sel = tb.selected.iter().any(|s| (*t - *s as f32).abs() < 0.5);
+        let sel = tb.selected.iter().any(|s| (*t - *s).abs() < 1e-3);
         let shown = if sel && resp.dragged() { *t + drag_dt } else { *t };
         if shown != *t {
             // A ghost line where a moving key was.
@@ -311,13 +335,12 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
         if let Some(p) = resp.interact_pointer_pos() {
             match key_at(p.x) {
                 Some(t) => {
-                    let ft = t.round() as i32;
                     if ui.input(|i| i.modifiers.ctrl) {
-                        if !tb.selected.contains(&ft) {
-                            tb.selected.push(ft);
+                        if !tb.selected.contains(&t) {
+                            tb.selected.push(t);
                         }
                     } else {
-                        tb.selected = vec![ft];
+                        tb.selected = vec![t];
                     }
                 }
                 None => tb.selected.clear(),
@@ -330,13 +353,14 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
         let button = [egui::PointerButton::Primary, egui::PointerButton::Secondary, egui::PointerButton::Middle].into_iter().find(|b| resp.dragged_by(*b)).unwrap_or(egui::PointerButton::Primary);
         tb.segment_drag = resp.interact_pointer_pos().map(|p| (button, (start, end), f_of(p.x)));
     } else if resp.drag_started() {
-        if let Some(p) = resp.interact_pointer_pos() {
+        // From where the button went down, not where the drag was recognised.
+        if let Some(p) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
             if let Some(t) = key_at(p.x) {
-                let ft = t.round() as i32;
-                if !tb.selected.contains(&ft) {
-                    tb.selected = vec![ft];
+                if !tb.selected.contains(&t) {
+                    tb.selected = vec![t];
                 }
                 tb.drag_from = Some(f_of(p.x));
+                tb.drag_key = t;
             } else {
                 // A drag on empty track bar selects the keys it spans.
                 tb.drag_from = None;
@@ -367,17 +391,17 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
                 tb.selected.clear();
             }
             for t in times.iter().filter(|t| **t >= lo - 0.5 && **t <= hi + 0.5) {
-                let ft = t.round() as i32;
-                if !tb.selected.contains(&ft) {
-                    tb.selected.push(ft);
+                if !tb.selected.contains(t) {
+                    tb.selected.push(*t);
                 }
             }
         }
         if tb.drag_from.take().is_some() && drag_dt != 0.0 && !tb.selected.is_empty() {
             let copy = ui.input(|i| i.modifiers.shift);
-            let d = drag_dt as i32;
+            let d = drag_dt;
+            // The key furthest along the drag goes first, so no key lands on one still to move.
             let mut sel = tb.selected.clone();
-            sel.sort();
+            sel.sort_by(|a, b| if d > 0.0 { b.total_cmp(a) } else { a.total_cmp(b) });
             for s in &sel {
                 let cmd = if copy { Command::CopyKeys { from: *s, to: *s, delta: d } } else { Command::MoveKeysInTime { from: *s, to: *s, delta: d } };
                 run(app, cmd);
@@ -388,12 +412,13 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
         }
     }
     if resp.secondary_clicked() && !ctrl_alt {
-        tb.menu_frame = resp.interact_pointer_pos().map(|p| key_at(p.x).map(|t| t.round() as i32).unwrap_or_else(|| f_of(p.x).round() as i32));
+        tb.menu_frame = resp.interact_pointer_pos().map(|p| key_at(p.x).unwrap_or_else(|| f_of(p.x).round()));
     }
     let menu_frame = tb.menu_frame;
     app.track_bar = tb;
     resp.context_menu(|ui| {
-        let at = menu_frame.unwrap_or(frame);
+        let at = menu_frame.unwrap_or(frame as f32);
+        let at_frame = at.round() as i32;
         // Key Properties: the tracks keyed at this frame open in Key Info.
         let keyed: Vec<(loom_scene::tracks::TrackPath, u32)> = app
             .state
@@ -402,7 +427,7 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
             .flat_map(|id| loom_scene::tracks::list_tracks(&app.state.scene, *id))
             .filter(|t| loom_commands::anim_cmds::track_bar_allows(&app.state, t))
             .flat_map(|t| {
-                let comps: Vec<u32> = loom_scene::tracks::read(&app.state.scene, &t).and_then(|p| p.keys().map(|k| k.tracks.iter().enumerate().filter(|(_, tr)| tr.key_at(at as f32).is_some()).map(|(c, _)| c as u32).collect())).unwrap_or_default();
+                let comps: Vec<u32> = loom_scene::tracks::read(&app.state.scene, &t).and_then(|p| p.keys().map(|k| k.tracks.iter().enumerate().filter(|(_, tr)| tr.key_at(at).is_some()).map(|(c, _)| c as u32).collect())).unwrap_or_default();
                 comps.into_iter().map(move |c| (t.clone(), c))
             })
             .collect();
@@ -414,7 +439,7 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
                 let name = app.state.scene.node(t.node).map(|n| n.name.clone()).unwrap_or_default();
                 let axis = if t.ty == loom_scene::param::ParamType::Vec3 { [" X", " Y", " Z"][*c as usize % 3] } else { "" };
                 if ui.button(format!("{name}: {}{axis}", t.name)).clicked() {
-                    run(app, Command::TrackViewSelectKeys { keys: vec![loom_commands::track_view::KeyArg { id: t.node.0, track: t.name.clone(), comp: *c, time: at as f32 }], op: loom_commands::SelectOp::Replace });
+                    run(app, Command::TrackViewSelectKeys { keys: vec![loom_commands::track_view::KeyArg { id: t.node.0, track: t.name.clone(), comp: *c, time: at }], op: loom_commands::SelectOp::Replace });
                     run(app, Command::PropertiesTrackView);
                     ui.close_menu();
                 }
@@ -451,7 +476,7 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
                 let name = app.state.scene.node(t.node).map(|n| n.name.clone()).unwrap_or_default();
                 let axis = if t.ty == loom_scene::param::ParamType::Vec3 { [" X", " Y", " Z"][*c as usize % 3] } else { "" };
                 if ui.button(format!("{name}: {}{axis}", t.name)).clicked() {
-                    run(app, Command::TrackViewSelectKeys { keys: vec![loom_commands::track_view::KeyArg { id: t.node.0, track: t.name.clone(), comp: *c, time: at as f32 }], op: loom_commands::SelectOp::Replace });
+                    run(app, Command::TrackViewSelectKeys { keys: vec![loom_commands::track_view::KeyArg { id: t.node.0, track: t.name.clone(), comp: *c, time: at }], op: loom_commands::SelectOp::Replace });
                     run(app, Command::TrackViewDeleteKeys);
                     ui.close_menu();
                 }
@@ -494,14 +519,19 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
                 run(app, Command::TrackBarShowSelectionRangeToggle);
                 ui.close_menu();
             }
+            let mut on = app.state.track_bar_snap_frames;
+            if ui.checkbox(&mut on, "Snap to Frames").clicked() {
+                run(app, Command::TrackBarSnapToFramesToggle);
+                ui.close_menu();
+            }
         });
         ui.separator();
         if ui.button("Create Key...").clicked() {
-            app.track_bar.create_key = Some(CreateKeyDialog::new(frame, at));
+            app.track_bar.create_key = Some(CreateKeyDialog::new(frame, at_frame));
             ui.close_menu();
         }
-        if ui.button(format!("Go to Time ({at})")).clicked() {
-            run(app, Command::SetFrame { frame: at });
+        if ui.button(format!("Go to Time ({at_frame})")).clicked() {
+            run(app, Command::SetFrame { frame: at_frame });
             ui.close_menu();
         }
     });

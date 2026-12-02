@@ -1508,6 +1508,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         C::TrackBarShowFrameNumbersToggle => toggle(&mut state.track_bar_frame_numbers, "track_bar_frame_numbers"),
         C::TrackBarKeyableOnlyToggle => toggle(&mut state.track_bar_keyable_only, "track_bar_keyable_only"),
         C::TrackBarShowSelectionRangeToggle => toggle(&mut state.track_bar_selection_range, "track_bar_selection_range"),
+        C::TrackBarSnapToFramesToggle => toggle(&mut state.track_bar_snap_frames, "track_bar_snap_frames"),
         C::ResetLayout => {
             state.splits = crate::viewport::LayoutSplits::default();
             Ok(json!({ "x": state.splits.x, "y": state.splits.y }))

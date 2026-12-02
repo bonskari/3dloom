@@ -5,7 +5,7 @@
 use super::*;
 
 /// The centres of the position keys on the track bar, left to right.
-fn key_xs(h: &Harness) -> Vec<f32> {
+pub(super) fn key_xs(h: &Harness) -> Vec<f32> {
     fn walk(s: &egui::Shape, c: egui::Color32, out: &mut Vec<egui::Rect>) {
         match s {
             egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, c, out)),
@@ -23,7 +23,7 @@ fn key_xs(h: &Harness) -> Vec<f32> {
 }
 
 /// A box with position keys; returns (y of the track bar, x of frame f).
-fn keyed(h: &mut Harness, frames: &[i32]) -> (f32, impl Fn(f32) -> f32) {
+pub(super) fn keyed(h: &mut Harness, frames: &[i32]) -> (f32, impl Fn(f32) -> f32) {
     h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
     h.cmd(Command::AutoKeyModeToggle);
     for f in frames {
@@ -54,8 +54,8 @@ fn a_drag_on_empty_track_bar_selects_the_keys_it_spans_and_delete_removes_them()
     let (y, x) = keyed(&mut h, &[10, 20, 40]);
     h.drag(egui::pos2(x(15.0), y), egui::pos2(x(45.0), y));
     let mut sel = h.app.track_bar.selected.clone();
-    sel.sort();
-    assert_eq!(sel, [20, 40], "the keys between frames 15 and 45");
+    sel.sort_by(f32::total_cmp);
+    assert_eq!(sel, [20.0, 40.0], "the keys between frames 15 and 45");
     let id = *h.app.state.selection.iter().next().unwrap();
     h.run(vec![egui::Event::PointerMoved(egui::pos2(x(30.0), y))]);
     h.frames(1);
@@ -198,8 +198,8 @@ fn track_bar_selection_range_scales_and_moves_the_selected_keys() {
     let y = h.shapes.iter().find_map(|s| if let egui::Shape::Rect(r) = &s.shape { (r.fill == c && r.rect.width() < 7.0).then(|| r.rect.center().y) } else { None }).expect("a key mark");
     h.drag(egui::pos2(x(5.0), y), egui::pos2(x(25.0), y));
     let mut sel = h.app.track_bar.selected.clone();
-    sel.sort();
-    assert_eq!(sel, [10, 20], "both keys selected");
+    sel.sort_by(f32::total_cmp);
+    assert_eq!(sel, [10.0, 20.0], "both keys selected");
     h.frames(1);
     // The bar sits under the key row (keys are drawn 2 px below the row's centre, 11 tall).
     let bar_y = y + 4.5 + 6.0;
@@ -207,8 +207,8 @@ fn track_bar_selection_range_scales_and_moves_the_selected_keys() {
     let times = |h: &Harness| loom_commands::anim_cmds::selection_key_times(&h.app.state);
     assert_eq!(times(&h), vec![0.0, 10.0, 30.0], "the right end scaled the keys (Auto Key's start-frame key stays)");
     let mut sel = h.app.track_bar.selected.clone();
-    sel.sort();
-    assert_eq!(sel, [10, 30], "the selection follows");
+    sel.sort_by(f32::total_cmp);
+    assert_eq!(sel, [10.0, 30.0], "the selection follows");
     h.frames(1);
     h.drag(egui::pos2(x(20.0), bar_y), egui::pos2(x(25.0), bar_y));
     assert_eq!(times(&h), vec![0.0, 15.0, 35.0], "the middle moved both");

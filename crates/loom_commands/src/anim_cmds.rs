@@ -361,16 +361,16 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         C::GoToPreviousKey => step_key(state, -1),
         C::DeleteKeys { from, to } => {
             let (a, b) = range(from, to);
-            let allowed = track_bar_tracks(state);
-            edit_selection(state, "Delete Keys", |t| allowed.contains(&t.key()), |_, p| {
-                if let Some(k) = keyed(p) {
-                    let t = anim::time();
-                    let rest = k.comps_at(t);
-                    for (tr, r) in k.tracks.iter_mut().zip(rest.iter().zip(k.rest.iter_mut())) {
-                        tr.keys.retain(|key| key.time < a || key.time > b);
-                        if tr.keys.is_empty() {
-                            *r.1 = *r.0;
-                        }
+            edit_track_bar(state, "Delete Keys", |k, shown| {
+                let t = anim::time();
+                let rest = k.comps_at(t);
+                for (c, (tr, r)) in k.tracks.iter_mut().zip(rest.iter().zip(k.rest.iter_mut())).enumerate() {
+                    if !shown(c) {
+                        continue;
+                    }
+                    tr.keys.retain(|key| key.time < a || key.time > b);
+                    if tr.keys.is_empty() {
+                        *r.1 = *r.0;
                     }
                 }
             })
@@ -473,8 +473,8 @@ fn keyed(p: &mut AnyParam) -> Option<&mut loom_scene::param::KeyedTracks> {
     if p.keys().is_some_and(|k| k.has_keys()) { p.ensure_keys() } else { None }
 }
 
-fn range(a: i32, b: i32) -> (f32, f32) {
-    (a.min(b) as f32 - 1e-4, a.max(b) as f32 + 1e-4)
+fn range(a: f32, b: f32) -> (f32, f32) {
+    (a.min(b) - 1e-4, a.max(b) + 1e-4)
 }
 
 pub fn state_json(state: &AppState) -> Value {
@@ -672,8 +672,41 @@ fn set_keys(state: &mut AppState) -> Result<Value, String> {
 }
 
 /// The selection's tracks the track bar filter lets through.
-fn track_bar_tracks(state: &AppState) -> Vec<tracks::TrackKey> {
-    state.selection.iter().flat_map(|id| tracks::list_tracks(&state.scene, *id)).filter(|t| track_bar_allows(state, t)).map(|t| t.key()).collect()
+/// The tracks the track bar shows keys of, each with the one component it
+/// shows (None: every component): the shown objects' tracks the filter lets
+/// through, or with Isolate Keys the collected parameters' own components.
+fn track_bar_tracks(state: &AppState) -> Vec<(tracks::TrackKey, Option<usize>)> {
+    if collector_isolated(state).is_some() {
+        let tb = state.collector_track_bar;
+        let Some(c) = state.scene.collector.current() else { return Vec::new() };
+        return c
+            .params()
+            .filter(|p| tb.isolate || p.selected)
+            .filter_map(|p| state.scene.node(p.node).and_then(|n| crate::collector::key_track(n, &p.param)))
+            .map(|(t, c)| (t.key(), Some(c)))
+            .collect();
+    }
+    bar_nodes(state).into_iter().flat_map(|id| tracks::list_tracks(&state.scene, id)).filter(|t| track_bar_allows(state, t)).map(|t| (t.key(), None)).collect()
+}
+
+/// Edits the keys the track bar shows, on every object it shows them for
+/// (the selection and the Parameter Collector's Show / Isolate Keys objects):
+/// `f` gets each keyed track and whether a component is shown.
+fn edit_track_bar(state: &mut AppState, label: &str, mut f: impl FnMut(&mut loom_scene::param::KeyedTracks, &dyn Fn(usize) -> bool)) -> Result<Value, String> {
+    let allowed = track_bar_tracks(state);
+    let mut ids: Vec<NodeId> = Vec::new();
+    for (k, _) in &allowed {
+        if !ids.contains(&k.node) {
+            ids.push(k.node);
+        }
+    }
+    let comps = |t: &TrackPath| -> Vec<Option<usize>> { allowed.iter().filter(|(k, _)| *k == t.key()).map(|(_, c)| *c).collect() };
+    edit_nodes(state, label, &ids, |t| !comps(t).is_empty(), |t, p| {
+        let cs = comps(t);
+        if let Some(k) = keyed(p) {
+            f(k, &|c| cs.iter().any(|x| x.is_none_or(|x| x == c)));
+        }
+    })
 }
 
 /// Per node: the versions the entry was built at, and every track with its key times.
@@ -846,60 +879,62 @@ fn step_key(state: &mut AppState, dir: i32) -> Result<Value, String> {
     }
 }
 
-fn shift_keys(state: &mut AppState, from: i32, to: i32, delta: i32, copy: bool) -> Result<Value, String> {
+fn shift_keys(state: &mut AppState, from: f32, to: f32, delta: f32, copy: bool) -> Result<Value, String> {
     let (a, b) = range(from, to);
-    let d = delta as f32;
-    let allowed = track_bar_tracks(state);
-    edit_selection(state, if copy { "Copy Keys" } else { "Move Keys" }, |t| allowed.contains(&t.key()), |_, p| {
-        if let Some(k) = keyed(p) {
-            for tr in &mut k.tracks {
-                let picked: Vec<loom_scene::anim::Key> = tr.keys.iter().filter(|k| k.time >= a && k.time <= b).cloned().collect();
-                if picked.is_empty() {
-                    continue;
-                }
-                if !copy {
-                    tr.keys.retain(|k| k.time < a || k.time > b);
-                }
-                for mut key in picked {
-                    key.time += d;
-                    tr.keys.retain(|k| (k.time - key.time).abs() >= 1e-4);
-                    tr.keys.push(key);
-                }
-                tr.sort();
+    edit_track_bar(state, if copy { "Copy Keys" } else { "Move Keys" }, |k, shown| {
+        for (c, tr) in k.tracks.iter_mut().enumerate() {
+            if !shown(c) {
+                continue;
             }
+            let picked: Vec<loom_scene::anim::Key> = tr.keys.iter().filter(|k| k.time >= a && k.time <= b).cloned().collect();
+            if picked.is_empty() {
+                continue;
+            }
+            if !copy {
+                tr.keys.retain(|k| k.time < a || k.time > b);
+            }
+            for mut key in picked {
+                key.time += delta;
+                tr.keys.retain(|k| (k.time - key.time).abs() >= 1e-4);
+                tr.keys.push(key);
+            }
+            tr.sort();
         }
     })
 }
 
-/// Spreads the selection's keys at `frames` from their first to their last
-/// frame over `start`..`end`, on whole frames (the track bar's Snap to Frames).
-fn rescale_keys(state: &mut AppState, frames: &[i32], start: i32, end: i32) -> Result<Value, String> {
-    let (Some(lo), Some(hi)) = (frames.iter().min().copied(), frames.iter().max().copied()) else { return Err("no keys selected".into()) };
+/// Spreads the track bar's keys at `times` from their first to their last
+/// time over `start`..`end`, on whole frames while Snap to Frames is on.
+fn rescale_keys(state: &mut AppState, times: &[f32], start: f32, end: f32) -> Result<Value, String> {
+    if times.is_empty() {
+        return Err("no keys selected".into());
+    }
+    let lo = times.iter().copied().fold(f32::INFINITY, f32::min);
+    let hi = times.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let snap = state.track_bar_snap_frames;
     let map = |t: f32| -> f32 {
-        if hi == lo {
-            return t + (start - lo) as f32;
-        }
-        (start as f32 + (t - lo as f32) * (end - start) as f32 / (hi - lo) as f32).round()
+        let v = if hi - lo < 1e-4 { t + (start - lo) } else { start + (t - lo) * (end - start) / (hi - lo) };
+        if snap { v.round() } else { v }
     };
-    let picked = |t: f32| frames.iter().any(|f| (t - *f as f32).abs() < 0.5);
-    let allowed = track_bar_tracks(state);
-    edit_selection(state, "Scale Keys", |t| allowed.contains(&t.key()), |_, p| {
-        if let Some(k) = keyed(p) {
-            for tr in &mut k.tracks {
-                let moved: Vec<loom_scene::anim::Key> = tr.keys.iter().filter(|k| picked(k.time)).cloned().map(|mut k| {
-                    k.time = map(k.time);
-                    k
-                }).collect();
-                if moved.is_empty() {
-                    continue;
-                }
-                tr.keys.retain(|k| !picked(k.time));
-                for key in moved {
-                    tr.keys.retain(|k| (k.time - key.time).abs() >= 1e-4);
-                    tr.keys.push(key);
-                }
-                tr.sort();
+    let picked = |t: f32| times.iter().any(|f| (t - *f).abs() < 1e-3);
+    edit_track_bar(state, "Scale Keys", |k, shown| {
+        for (c, tr) in k.tracks.iter_mut().enumerate() {
+            if !shown(c) {
+                continue;
             }
+            let moved: Vec<loom_scene::anim::Key> = tr.keys.iter().filter(|k| picked(k.time)).cloned().map(|mut k| {
+                k.time = map(k.time);
+                k
+            }).collect();
+            if moved.is_empty() {
+                continue;
+            }
+            tr.keys.retain(|k| !picked(k.time));
+            for key in moved {
+                tr.keys.retain(|k| (k.time - key.time).abs() >= 1e-4);
+                tr.keys.push(key);
+            }
+            tr.sort();
         }
     })
 }

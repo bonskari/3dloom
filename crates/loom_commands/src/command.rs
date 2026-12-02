@@ -1549,9 +1549,9 @@ commands! {
     NextPreviousKeyModeToggle => "Next/Previous Key Mode Toggle", MainUI, "Key Mode: the previous / next frame buttons (, and .) jump between the selection's keys.";
     GoToNextKey => "Go To Next Key", Loom, "Jump to the selection's next key (Shift+.).";
     GoToPreviousKey => "Go To Previous Key", Loom, "Jump to the selection's previous key (Shift+,).";
-    DeleteKeys => "Delete Keys", Loom, "Track bar: delete the selection's keys between two frames (inclusive)." { from: i32, to: i32 };
-    MoveKeysInTime => "Move Keys In Time", Loom, "Track bar drag: move the selection's keys between two frames by `delta` frames; keys they land on are replaced." { from: i32, to: i32, delta: i32 };
-    CopyKeys => "Copy Keys", Loom, "Track bar Shift-drag: copy the selection's keys between two frames `delta` frames away." { from: i32, to: i32, delta: i32 };
+    DeleteKeys => "Delete Keys", Loom, "Track bar: delete the keys the track bar shows between two times in frames (inclusive; fractions allowed)." { from: f32, to: f32 };
+    MoveKeysInTime => "Move Keys In Time", Loom, "Track bar drag: move the keys the track bar shows between two times by `delta` frames (fractions allowed); keys they land on are replaced." { from: f32, to: f32, delta: f32 };
+    CopyKeys => "Copy Keys", Loom, "Track bar Shift-drag: copy the keys the track bar shows between two times `delta` frames away (fractions allowed)." { from: f32, to: f32, delta: f32 };
     SetPlayback => "Set Playback", Loom, "Time Configuration > Playback: Real Time, Loop, Speed (0.25, 0.5, 1, 2, 4) and Direction (Forward, Reverse, PingPong, when Real Time is off)." { real_time: Option<bool>, loop_playback: Option<bool>, speed: Option<f32>, direction: Option<crate::anim_cmds::PlayDirection> };
     RescaleTime => "Re-scale Time", Loom, "Time Configuration > Re-scale Time: stretch every key of the scene from the active segment to the new one." { start: i32, end: i32 };
     TickPlayback => "Tick Playback", Loom, "Advance a playing animation by `seconds` of wall time (Real Time) or one frame." { seconds: f32 };
@@ -1750,7 +1750,8 @@ commands! {
     TrackBarShowFrameNumbersToggle => "Track Bar Show Frame Numbers Toggle", Loom, "Track bar right-click > Configure > Show Frame Numbers: the frame numbers along the track bar on / off.";
     TrackBarKeyableOnlyToggle => "Track Bar Keyable Tracks Only Toggle", Loom, "Track bar right-click > Filter > Keyable Tracks Only: keys of tracks Track View made not keyable are left off the track bar.";
     TrackBarShowSelectionRangeToggle => "Track Bar Show Selection Range Toggle", Loom, "Track bar right-click > Configure > Show Selection Range: with several keys selected, a bar under the track bar spans them; dragging its ends scales them, its middle moves them.";
-    RescaleKeysInTime => "Rescale Keys In Time", Loom, "Track bar selection range drag: the selection's keys at `frames` (by the track bar filter) spread from their first to their last frame over `start`..`end`, each on a whole frame; keys they land on are replaced. One undo step." { frames: Vec<i32>, start: i32, end: i32 };
+    TrackBarSnapToFramesToggle => "Track Bar Snap to Frames Toggle", Loom, "Track bar right-click > Configure > Snap to Frames: keys moved on the track bar land on whole frames; off, they can sit between frames.";
+    RescaleKeysInTime => "Rescale Keys In Time", Loom, "Track bar selection range drag: the keys the track bar shows at `frames` spread from their first to their last time over `start`..`end`, on whole frames while Snap to Frames is on; keys they land on are replaced. One undo step." { frames: Vec<f32>, start: f32, end: f32 };
     SetTrackBarFilter => "Set Track Bar Filter", Loom, "Track bar right-click > Filter: All Keys, All Transform Keys, Current Transform, Object, Material." { filter: crate::anim_cmds::TrackBarFilter };
     ShowTrackBarToggle => "Show Track Bar Toggle", MainUI, "Show or hide the track bar under the time slider.";
     ShowTrajectoriesToggle => "Show Trajectories Toggle", MainUI, "Draw the selection's motion paths in the viewports.";

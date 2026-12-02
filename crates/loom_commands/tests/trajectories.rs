@@ -79,7 +79,7 @@ fn track_bar_filter_current_transform() {
     execute(&mut s, Command::AutoKeyModeToggle).unwrap();
     execute(&mut s, Command::SetTrackBarFilter { filter: loom_commands::anim_cmds::TrackBarFilter::CurrentTransform }).unwrap();
     execute(&mut s, Command::SelectAndRotate).unwrap();
-    execute(&mut s, Command::DeleteKeys { from: 50, to: 50 }).unwrap();
+    execute(&mut s, Command::DeleteKeys { from: 50.0, to: 50.0 }).unwrap();
     let n = s.scene.node(b).unwrap();
     assert!(n.transform.rotation.keys().unwrap().tracks[2].keys.iter().all(|k| k.time != 50.0), "rotation key gone");
     assert!(n.transform.position.keys().unwrap().tracks[0].keys.iter().any(|k| k.time == 50.0), "position key stays");
