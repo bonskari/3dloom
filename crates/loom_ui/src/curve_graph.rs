@@ -158,6 +158,10 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
     let flags: Vec<bool> = (0..points.len()).map(|i| bezier.get(i).copied().unwrap_or(false)).collect();
     let mut handles: Vec<Option<f32>> = (0..points.len()).map(|i| slopes.get(i).copied().flatten()).collect();
     st.selected.retain(|i| *i < points.len());
+    // The curve changed under a handle drag (undo, another element's curve): drop it.
+    if st.handle.is_some_and(|(i, _)| i >= points.len() || !flags[i]) {
+        st.handle = None;
+    }
     let mut result: Option<(Vec<[f32; 2]>, Vec<bool>, Vec<Option<f32>>)> = None;
     let tool_button = |ui: &mut egui::Ui, st: &mut DialogState, label: &str, tool: Tool, tip: &str| {
         if ui.selectable_label(st.tool == tool, label).on_hover_text(tip).clicked() {
