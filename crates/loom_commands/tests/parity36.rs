@@ -15,6 +15,8 @@ fn collapse_stack_result_keeps_a_shape_a_shape() {
     execute(&mut s, Command::CreateShape { kind: ShapeKind::Circle, position: [50.0, 0.0, 0.0], size: [20.0, 20.0, 0.0] }).unwrap();
     let b = *s.selection.iter().next().unwrap();
     execute(&mut s, Command::AddModifier { name: "Extrude".into() }).unwrap();
+    execute(&mut s, Command::SetModifierParameter { index: 0, name: "Amount".into(), value: 10.0 }).unwrap();
+    assert!(s.scene.evaluated(b, None).value.mesh.face_count() > 0, "an extruded circle");
     execute(&mut s, Command::SelectNodes { ids: vec![a.0, b.0], op: loom_commands::SelectOp::Replace }).unwrap();
     execute(&mut s, Command::CollapseSelected { output: 0, collapse_to: 0, boolean: 0 }).unwrap();
     let na = s.scene.node(a).unwrap();
