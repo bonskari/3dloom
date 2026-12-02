@@ -2043,6 +2043,8 @@ pub struct AppState {
     pub track_bar_frame_numbers: bool,
     /// Track bar > Configure > Show Selection Range (off: this build's default, the reference gives none).
     pub track_bar_selection_range: bool,
+    /// Track bar > Filter > Keyable Tracks Only (off: this build's default, the reference gives none).
+    pub track_bar_keyable_only: bool,
     /// Utilities > Batch ProOptimizer settings.
     pub batch_optimize: crate::batch_optimize::BatchOptimizeSettings,
     /// Views > Show Dependencies.
@@ -2560,6 +2562,7 @@ impl AppState {
             show_all_sets_in_list: false,
             track_bar_frame_numbers: true,
             track_bar_selection_range: false,
+            track_bar_keyable_only: false,
             batch_optimize: Default::default(),
             show_dependencies: false,
             show_key_times: false,

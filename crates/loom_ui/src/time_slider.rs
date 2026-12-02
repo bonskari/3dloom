@@ -476,6 +476,12 @@ fn track_bar(ui: &mut egui::Ui, app: &mut LoomApp) {
                     ui.close_menu();
                 }
             }
+            ui.separator();
+            let mut on = app.state.track_bar_keyable_only;
+            if ui.checkbox(&mut on, "Keyable Tracks Only").clicked() {
+                run(app, Command::TrackBarKeyableOnlyToggle);
+                ui.close_menu();
+            }
         });
         ui.menu_button("Configure", |ui| {
             let mut on = app.state.track_bar_frame_numbers;

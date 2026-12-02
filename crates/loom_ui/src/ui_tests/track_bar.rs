@@ -218,3 +218,28 @@ fn track_bar_selection_range_scales_and_moves_the_selected_keys() {
     h.cmd(Command::UndoSceneOperation);
     assert_eq!(times(&h), vec![10.0, 30.0], "one undo step");
 }
+
+/// Right-click > Filter > Keyable Tracks Only: once the position track is
+/// made not keyable (Track View's Keyable), its keys leave the track bar.
+#[test]
+fn track_bar_filter_keyable_tracks_only() {
+    let mut h = Harness::new();
+    let (y, x) = keyed(&mut h, &[10, 20]);
+    let id = *h.app.state.selection.iter().next().unwrap();
+    let pos = loom_scene::tracks::list_tracks(&h.app.state.scene, id).into_iter().find(|t| t.pointer == "/position").expect("the position track");
+    h.app.state.scene.track_data.flags.push((pos.key(), loom_scene::tracks::TrackFlags { not_keyable: true, locked: false }));
+    h.frames(2);
+    assert_eq!(key_xs(&h).len(), 2, "shown while the filter is off");
+    let p = egui::pos2(x(50.0), y);
+    h.run(vec![egui::Event::PointerMoved(p)]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+    h.frames(1);
+    let filter = h.find(egui::accesskit::Role::Button, "Filter").center();
+    h.run(vec![egui::Event::PointerMoved(filter)]);
+    h.frames(3);
+    h.click(h.find(egui::accesskit::Role::CheckBox, "Keyable Tracks Only").center());
+    assert!(h.app.state.track_bar_keyable_only);
+    h.frames(2);
+    assert!(key_xs(&h).is_empty(), "the not-keyable track's keys are filtered out");
+}

@@ -1503,6 +1503,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             Ok(json!({ "buttons": state.utility_buttons }))
         }
         C::TrackBarShowFrameNumbersToggle => toggle(&mut state.track_bar_frame_numbers, "track_bar_frame_numbers"),
+        C::TrackBarKeyableOnlyToggle => toggle(&mut state.track_bar_keyable_only, "track_bar_keyable_only"),
         C::TrackBarShowSelectionRangeToggle => toggle(&mut state.track_bar_selection_range, "track_bar_selection_range"),
         C::ResetLayout => {
             state.splits = crate::viewport::LayoutSplits::default();

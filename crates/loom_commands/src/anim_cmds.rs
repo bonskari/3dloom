@@ -65,6 +65,10 @@ pub enum TrackBarFilter {
 /// Whether the track bar filter lets a track through.
 pub fn track_bar_allows(state: &AppState, t: &TrackPath) -> bool {
     use crate::state::Tool;
+    // Filter > Keyable Tracks Only: tracks Track View made not keyable stay off the bar.
+    if state.track_bar_keyable_only && state.scene.track_data.flags_of(&t.key()).not_keyable {
+        return false;
+    }
     match state.track_bar_filter {
         TrackBarFilter::AllKeys => true,
         TrackBarFilter::AllTransformKeys => t.owner == TrackOwner::Transform,
