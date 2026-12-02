@@ -459,9 +459,9 @@ fn configure_modifier_sets_drag_a_modifier_onto_a_button() {
     h.frames(2);
     assert_eq!(h.app.state.modifier_set, ["XForm", "Normal", "Smooth", "Poly Select"]);
     let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Configure Modifier Sets"))).expect("the dialog");
-    let bend = h.text_rects("Bend").into_iter().find(|r| win.contains_rect(*r)).unwrap_or_else(|| panic!("Bend in the Modifiers list: {:?} in {win:?}", h.text_rects("Bend")));
+    let bend = h.text_rects("Camera Map (WSM)").into_iter().find(|r| win.contains_rect(*r)).expect("the first entry of the Modifiers list");
     let smooth = h.text_rects("Smooth").into_iter().find(|r| win.contains_rect(*r) && r.min.x > bend.max.x).expect("the Smooth button");
     h.drag(bend.center(), smooth.center());
     h.frames(2);
-    assert_eq!(h.app.state.modifier_set, ["XForm", "Normal", "Bend", "Poly Select"]);
+    assert_eq!(h.app.state.modifier_set, ["XForm", "Normal", "Camera Map (WSM)", "Poly Select"]);
 }
