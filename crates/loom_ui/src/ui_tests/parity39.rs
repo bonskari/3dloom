@@ -444,3 +444,20 @@ fn preferences_backface_cull_on_object_creation() {
     assert!(h.app.state.scene.node(b).unwrap().display.backface_cull, "the new sphere culls its backfaces");
     assert!(!h.app.state.scene.node(a).unwrap().display.backface_cull, "the box made before keeps its setting");
 }
+
+/// Configure Modifier Sets: a modifier dragged from the Modifiers list onto
+/// a button takes that button.
+#[test]
+fn configure_modifier_sets_drag_a_modifier_onto_a_button() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1400.0));
+    h.cmd(Command::ConfigureModifierSetsDialog);
+    h.frames(2);
+    assert_eq!(h.app.state.modifier_set, ["XForm", "Normal", "Smooth", "Poly Select"]);
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Configure Modifier Sets"))).expect("the dialog");
+    let bend = h.text_rect("Bend", win).expect("Bend in the Modifiers list");
+    let smooth = *h.text_rects("Smooth").iter().filter(|r| win.contains_rect(**r) && r.min.x > bend.max.x).collect::<Vec<_>>().first().expect("the Smooth button");
+    h.drag(bend.center(), smooth.center());
+    h.frames(2);
+    assert_eq!(h.app.state.modifier_set, ["XForm", "Normal", "Bend", "Poly Select"]);
+}

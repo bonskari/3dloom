@@ -387,7 +387,10 @@ fn configure_modifier_sets(ctx: &egui::Context, app: &mut LoomApp, open: &mut bo
                 ui.label("Modifiers:");
                 egui::ScrollArea::vertical().max_height(220.0).max_width(180.0).show(ui, |ui| {
                     for name in loom_scene::Modifier::WSM_LIST.iter().chain(loom_scene::Modifier::LIST.iter()) {
-                        if ui.selectable_label(false, *name).clicked() && active_slot < set.len() {
+                        // Click (or drag the name onto a button) assigns it.
+                        let r = ui.selectable_label(false, *name).interact(egui::Sense::click_and_drag());
+                        r.dnd_set_drag_payload((*name).to_owned());
+                        if r.clicked() && active_slot < set.len() {
                             set[active_slot] = (*name).to_owned();
                             active_slot = (active_slot + 1) % set.len().max(1);
                             changed = true;
@@ -407,13 +410,23 @@ fn configure_modifier_sets(ctx: &egui::Context, app: &mut LoomApp, open: &mut bo
                 });
                 ui.separator();
                 egui::Grid::new("cfg_mod_sets_grid").num_columns(2).spacing([4.0, 2.0]).show(ui, |ui| {
+                    let mut dropped = None;
                     for (i, name) in set.iter().enumerate() {
-                        if ui.selectable_label(active_slot == i, name).clicked() {
+                        let r = ui.selectable_label(active_slot == i, name);
+                        if r.clicked() {
                             active_slot = i;
+                        }
+                        if let Some(m) = r.dnd_release_payload::<String>() {
+                            dropped = Some((i, (*m).clone()));
                         }
                         if i % 2 == 1 {
                             ui.end_row();
                         }
+                    }
+                    if let Some((i, m)) = dropped {
+                        set[i] = m;
+                        active_slot = i;
+                        changed = true;
                     }
                 });
             });
