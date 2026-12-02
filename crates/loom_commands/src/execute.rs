@@ -3978,10 +3978,10 @@ fn collapse_selected(state: &mut AppState, output: u32, collapse_to: u32, boolea
                 if !n.object.is_shape() {
                     return true;
                 }
-                let v = state.scene.evaluated(*id, None).value;
-                match v.shape {
-                    Some(shape) if v.mesh.face_count() == 0 => {
-                        spline_changes.push(Change::ReplaceObject { id: *id, before: Box::new(n.object.clone()), after: Box::new(n.object.with_shape(shape)) });
+                let ev = state.scene.evaluated(*id, None);
+                match &ev.value.shape {
+                    Some(shape) if ev.value.mesh.face_count() == 0 => {
+                        spline_changes.push(Change::ReplaceObject { id: *id, before: Box::new(n.object.clone()), after: Box::new(n.object.with_shape(shape.clone())) });
                         spline_changes.push(Change::SetStack { id: *id, before: n.modifiers.clone(), after: Vec::new() });
                         false
                     }
