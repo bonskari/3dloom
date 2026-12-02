@@ -174,3 +174,47 @@ fn escape_stops_playback() {
     h.key(egui::Key::Escape);
     assert!(!h.app.state.playing, "Esc stops playback");
 }
+
+/// Right-click > Configure > Show Selection Range: with the keys at 10 and
+/// 20 selected, the bar under the track bar dragged by its right end to 30
+/// spreads them to 10 and 30 (one undo step); dragging its middle moves both.
+#[test]
+fn track_bar_selection_range_scales_and_moves_the_selected_keys() {
+    let mut h = Harness::new();
+    let (y, x) = keyed(&mut h, &[10, 20]);
+    let p = egui::pos2(x(50.0), y);
+    h.run(vec![egui::Event::PointerMoved(p)]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+    h.frames(1);
+    let configure = h.find(egui::accesskit::Role::Button, "Configure").center();
+    h.run(vec![egui::Event::PointerMoved(configure)]);
+    h.frames(3);
+    h.click(h.find(egui::accesskit::Role::CheckBox, "Show Selection Range").center());
+    assert!(h.app.state.track_bar_selection_range);
+    h.frames(2);
+    // The keys' row may have moved: find a key mark again.
+    let c = h.app.color("Position Keys");
+    let y = h.shapes.iter().find_map(|s| if let egui::Shape::Rect(r) = &s.shape { (r.fill == c && r.rect.width() < 7.0).then(|| r.rect.center().y) } else { None }).expect("a key mark");
+    let xs = key_xs(&h);
+    let per = (xs[1] - xs[0]) / 10.0;
+    let x = |f: f32| xs[0] + (f - 10.0) * per;
+    h.drag(egui::pos2(x(5.0), y), egui::pos2(x(25.0), y));
+    let mut sel = h.app.track_bar.selected.clone();
+    sel.sort();
+    assert_eq!(sel, [10, 20], "both keys selected");
+    h.frames(1);
+    // The bar sits under the key row (keys are drawn 2 px below the row's centre, 11 tall).
+    let bar_y = y + 4.5 + 6.0;
+    h.drag(egui::pos2(x(20.0) + 2.0, bar_y), egui::pos2(x(30.0) + 2.0, bar_y));
+    let times = |h: &Harness| loom_commands::anim_cmds::selection_key_times(&h.app.state);
+    assert_eq!(times(&h), vec![10.0, 30.0], "the right end scaled the keys");
+    let mut sel = h.app.track_bar.selected.clone();
+    sel.sort();
+    assert_eq!(sel, [10, 30], "the selection follows");
+    h.frames(1);
+    h.drag(egui::pos2(x(20.0), bar_y), egui::pos2(x(25.0), bar_y));
+    assert_eq!(times(&h), vec![15.0, 35.0], "the middle moved both");
+    h.cmd(Command::UndoSceneOperation);
+    assert_eq!(times(&h), vec![10.0, 30.0], "one undo step");
+}

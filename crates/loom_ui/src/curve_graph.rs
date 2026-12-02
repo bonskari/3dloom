@@ -201,7 +201,8 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
     let pointer = response.interact_pointer_pos();
     let moving = matches!(st.tool, Tool::Move | Tool::MoveHorizontal | Tool::MoveVertical | Tool::ScalePoint);
     if response.drag_started() {
-        if let Some(p) = pointer {
+        // From where the button went down, not where the drag was recognised.
+        if let Some(p) = ui.input(|i| i.pointer.press_origin()).or(pointer) {
             if moving {
                 if let Some(i) = nearest(points, p) {
                     if !st.selected.contains(&i) {

@@ -209,7 +209,8 @@ fn selection_range(ui: &mut egui::Ui, app: &mut LoomApp, tb: &mut TrackBarState,
     let lo = *tb.selected.iter().min().unwrap_or(&0);
     let hi = *tb.selected.iter().max().unwrap_or(&0);
     if resp.drag_started() {
-        if let Some(p) = resp.interact_pointer_pos() {
+        // From where the button went down, not where the drag was recognised.
+        if let Some(p) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
             let (xl, xh) = (x_of(lo as f32), x_of(hi as f32));
             let part = if (p.x - xl).abs() <= 5.0 { 0 } else if (p.x - xh).abs() <= 5.0 { 1 } else if p.x > xl && p.x < xh { 2 } else { 3 };
             tb.range_drag = (part < 3).then_some((part, (lo, hi), f_of(p.x)));
