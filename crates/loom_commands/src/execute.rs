@@ -5676,12 +5676,12 @@ fn siblings(scene: &loom_scene::Scene, id: NodeId) -> Vec<NodeId> {
 /// A List controller holding `frozen` under a zero layer that edits go to
 /// (the zero layer is first: a List sets its first weighted entry).
 fn frozen_list(frozen: glam::Vec3, zero_name: &str, frozen_name: &str) -> loom_scene::Param<glam::Vec3> {
-    use loom_scene::param::{Controller, ListItem};
+    use loom_scene::param::{Controller, ListCtrl, ListItem};
     loom_scene::Param {
-        controller: Controller::List(vec![
+        controller: Controller::List(ListCtrl::new(vec![
             ListItem { name: zero_name.into(), weight: loom_scene::Param::new(100.0), controller: Controller::Constant(glam::Vec3::ZERO), active: false },
             ListItem { name: frozen_name.into(), weight: loom_scene::Param::new(100.0), controller: Controller::Constant(frozen), active: false },
-        ]),
+        ])),
     }
 }
 

@@ -22,6 +22,7 @@ pub fn handles(c: &Command) -> bool {
             | C::ListCutController { .. }
             | C::ListPasteController { .. }
             | C::ListDeleteController { .. }
+            | C::ListSetOption { .. }
             | C::PathConstraint { .. }
             | C::PositionConstraint { .. }
             | C::AttachmentConstraint { .. }
@@ -181,7 +182,7 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             let entry = json!({ "name": controller, "weight": 100.0, "controller": c });
             edit_track(state, "List Add Controller", id, &t, |_, p| {
                 let mut c = p.controller_json();
-                if let Some(items) = c.get_mut("List").and_then(|l| l.as_array_mut()) {
+                if let Some(items) = c.get_mut("List").and_then(loom_scene::param::list_items_json_mut) {
                     items.push(entry.clone());
                 }
                 let _ = p.set_controller_json(&c);
@@ -262,6 +263,23 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             items.remove(index as usize);
             Ok(())
         }),
+        C::ListSetOption { id, track, option, on } => {
+            let t = find_track(state, NodeId(id), &track)?;
+            let key = match (option.to_ascii_lowercase().as_str(), Role::of(&t)) {
+                ("average weights", Role::Position | Role::Scale) => "average",
+                ("pose to pose", Role::Rotation) => "pose_to_pose",
+                ("average weights", _) => return Err("Average Weights is for Position and Scale Lists".into()),
+                ("pose to pose", _) => return Err("Pose to Pose is for Rotation Lists".into()),
+                _ => return Err(format!("unknown List option {option:?} (Average Weights, Pose to Pose)")),
+            };
+            let cur = tracks::read(&state.scene, &t).ok_or("no such track")?;
+            let mut c = cur.controller_json();
+            let body = c.get_mut("List").and_then(|l| l.as_object_mut()).ok_or_else(|| format!("{} is not a List controller", t.name))?;
+            body.insert(key.into(), json!(on));
+            edit_track(state, "List Set Option", NodeId(id), &t, |_, p| {
+                let _ = p.set_controller_json(&c);
+            })
+        }
         C::PathConstraint { target } => {
             let t = NodeId(target);
             if state.scene.node(t).and_then(|n| n.object.shape()).is_none() {
@@ -459,7 +477,7 @@ fn list_edit(state: &mut AppState, id: NodeId, track: &str, label: &str, f: impl
     let t = find_track(state, id, track)?;
     let cur = tracks::read(&state.scene, &t).ok_or("no such track")?;
     let mut c = cur.controller_json();
-    let items = c.get_mut("List").and_then(|l| l.as_array_mut()).ok_or_else(|| format!("{} is not a List controller", t.name))?;
+    let items = c.get_mut("List").and_then(loom_scene::param::list_items_json_mut).ok_or_else(|| format!("{} is not a List controller", t.name))?;
     f(items)?;
     edit_track(state, label, id, &t, |_, p| {
         let _ = p.set_controller_json(&c);

@@ -1842,6 +1842,7 @@ commands! {
     ListRenameController => "List Rename Controller", Loom, "List controller: the name field — rename entry `index`." { id: u64, track: String, index: u32, name: String };
     ListCutController => "List Cut Controller", Loom, "List controller > Cut: take entry `index` out into the controller clipboard (the last entry stays)." { id: u64, track: String, index: u32 };
     ListPasteController => "List Paste Controller", Loom, "List controller > Paste: the cut entry goes in above entry `index`; the clipboard is empty after." { id: u64, track: String, index: u32 };
+    ListSetOption => "List Set Option", Loom, "List controller: Average Weights (Position and Scale Lists: the weighted sum divided by the sum of the weights) or Pose to Pose (Rotation Lists: each entry blends from the result above it to its own pose by its weight) on or off." { id: u64, track: String, option: String, on: bool };
     ListDeleteController => "List Delete Controller", Loom, "List controller: delete an entry (the last one stays)." { id: u64, track: String, index: u32 };
     PathConstraint => "Path Constraint", Loom, "Animation > Constraints > Path Constraint: the selection follows the shape `target` (% Along Path keyed 0 → 100 over the active segment; another path adds a weighted target)." { target: u64 };
     PositionConstraint => "Position Constraint", Loom, "Animation > Constraints > Position Constraint: add `target` (weight 50) to the selection's position targets." { target: u64 };

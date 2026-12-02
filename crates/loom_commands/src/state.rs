@@ -976,6 +976,21 @@ pub struct Prefs {
     /// created from here on start with Object Properties > Backface Cull on
     /// (off: this build's default, the reference gives none).
     pub backface_cull_on_creation: bool,
+    /// Preferences > Viewports > Attenuate Lights: the shaded viewports show
+    /// the lights' near / far attenuation; off, attenuated lights light as
+    /// though unattenuated (default off as the reference says).
+    pub attenuate_lights: bool,
+    /// Preferences > Viewports > Filter Environment Backgrounds: a viewport's
+    /// environment background map is filtered (smooth) instead of pixelated
+    /// (off: this build's default, after the reference's advice to leave it off).
+    pub filter_env_background: bool,
+    /// Preferences > Viewports > Low Res Environment Background: the
+    /// environment background map at half its width and height, magnified
+    /// (on: this build's default, after the reference's tip to keep it on).
+    pub low_res_env_background: bool,
+    /// Preferences > Viewports > Non Scaling Object Size: the display size
+    /// of the camera and light icons (default 1 as the reference says).
+    pub non_scaling_size: f32,
     /// Preferences > Viewports > Mouse Control: Zoom About Mouse Point (orthographic, perspective views).
     pub zoom_about_mouse_ortho: bool,
     pub zoom_about_mouse_persp: bool,
@@ -1117,6 +1132,10 @@ impl Default for Prefs {
             handle_size: 3,
             links_as_lines: false,
             backface_cull_on_creation: false,
+            attenuate_lights: false,
+            filter_env_background: false,
+            low_res_env_background: true,
+            non_scaling_size: 1.0,
             mask_to_safe_region: false,
             zoom_about_mouse_ortho: true,
             zoom_about_mouse_persp: false,
@@ -1237,6 +1256,10 @@ impl Prefs {
             "Handle Size" => self.handle_size as f64,
             "Draw Links as Lines" => b(self.links_as_lines),
             "Backface Cull on Object Creation" => b(self.backface_cull_on_creation),
+            "Attenuate Lights" => b(self.attenuate_lights),
+            "Filter Environment Backgrounds" => b(self.filter_env_background),
+            "Low Res Environment Background" => b(self.low_res_env_background),
+            "Non Scaling Object Size" => self.non_scaling_size as f64,
             "Zoom About Mouse Point Orthographic" => b(self.zoom_about_mouse_ortho),
             "Zoom About Mouse Point Perspective" => b(self.zoom_about_mouse_persp),
             "Right Click Menu over Selected Only" => b(self.right_click_selected_only),
@@ -1348,6 +1371,10 @@ impl Prefs {
             "Handle Size" => self.handle_size = v.round().clamp(2.0, 7.0) as u32,
             "Draw Links as Lines" => self.links_as_lines = on,
             "Backface Cull on Object Creation" => self.backface_cull_on_creation = on,
+            "Attenuate Lights" => self.attenuate_lights = on,
+            "Filter Environment Backgrounds" => self.filter_env_background = on,
+            "Low Res Environment Background" => self.low_res_env_background = on,
+            "Non Scaling Object Size" => self.non_scaling_size = f.clamp(0.01, 100.0),
             "Zoom About Mouse Point Orthographic" => self.zoom_about_mouse_ortho = on,
             "Zoom About Mouse Point Perspective" => self.zoom_about_mouse_persp = on,
             "Right Click Menu over Selected Only" => self.right_click_selected_only = on,

@@ -247,7 +247,7 @@ fn controller_ty(c: &Value, in_transform: bool) -> Option<ParamType> {
             _ => None,
         },
         "Keys" => serde_json::from_value(body.get("ty")?.clone()).ok(),
-        "List" => body.as_array()?.first().and_then(|i| controller_ty(i.get("controller")?, in_transform)).or(Some(if in_transform { ParamType::Vec3 } else { ParamType::F32 })),
+        "List" => crate::param::list_items_json(body)?.first().and_then(|i| controller_ty(i.get("controller")?, in_transform)).or(Some(if in_transform { ParamType::Vec3 } else { ParamType::F32 })),
         _ => Some(if in_transform { ParamType::Vec3 } else { ParamType::F32 }),
     }
 }
@@ -543,7 +543,7 @@ impl AnyParam {
     /// The names of a List controller's entries with their weights.
     pub fn list_entries(&self, role: Role) -> Vec<(String, f32)> {
         let c = self.controller_json();
-        c.get("List").and_then(|l| l.as_array()).map(|items| items.iter().map(|i| (i["name"].as_str().map(str::to_owned).unwrap_or_else(|| controller_name_json(&i["controller"], role)), crate::param::list_weight(&i["weight"]).get())).collect()).unwrap_or_default()
+        c.get("List").and_then(crate::param::list_items_json).map(|items| items.iter().map(|i| (i["name"].as_str().map(str::to_owned).unwrap_or_else(|| controller_name_json(&i["controller"], role)), crate::param::list_weight(&i["weight"]).get())).collect()).unwrap_or_default()
     }
 }
 

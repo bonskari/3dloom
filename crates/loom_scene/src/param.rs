@@ -334,6 +334,73 @@ pub fn list_weight(v: &serde_json::Value) -> Param<f32> {
     weight_de(v).unwrap_or_else(|_| Param::new(100.0))
 }
 
+/// A List controller: its entries, evaluated top to bottom, with Average
+/// Weights (Position and Scale Lists: the weighted sum divided by the sum
+/// of the weights) and Pose to Pose (Rotation Lists: each entry blends
+/// from the result above it to its own pose by its weight).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ListCtrl<T> {
+    pub items: Vec<ListItem<T>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub average: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pose_to_pose: bool,
+}
+
+impl<T> ListCtrl<T> {
+    pub fn new(items: Vec<ListItem<T>>) -> Self {
+        Self { items, average: false, pose_to_pose: false }
+    }
+}
+
+impl<T> std::ops::Deref for ListCtrl<T> {
+    type Target = Vec<ListItem<T>>;
+    fn deref(&self) -> &Self::Target {
+        &self.items
+    }
+}
+
+impl<T> std::ops::DerefMut for ListCtrl<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.items
+    }
+}
+
+/// Older files hold a List as the bare array of its entries.
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for ListCtrl<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum L<T> {
+            Items(Vec<ListItem<T>>),
+            Full {
+                items: Vec<ListItem<T>>,
+                #[serde(default)]
+                average: bool,
+                #[serde(default)]
+                pose_to_pose: bool,
+            },
+        }
+        Ok(match L::deserialize(d)? {
+            L::Items(items) => ListCtrl::new(items),
+            L::Full { items, average, pose_to_pose } => ListCtrl { items, average, pose_to_pose },
+        })
+    }
+}
+
+/// A List controller's entries in its serialised form (a bare array in older files).
+pub fn list_items_json(body: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    body.as_array().or_else(|| body.get("items")?.as_array())
+}
+
+/// `list_items_json`, to edit.
+pub fn list_items_json_mut(body: &mut serde_json::Value) -> Option<&mut Vec<serde_json::Value>> {
+    if body.is_array() {
+        return body.as_array_mut();
+    }
+    body.get_mut("items")?.as_array_mut()
+}
+
 /// Which keys of a List controller the track bar reaches: with
 /// `active_only` only the active entry's, with `hide_weights`
 /// not the entries' weight keys.
@@ -349,7 +416,7 @@ pub enum Controller<T> {
     Constant(T),
     Keys(KeyedTracks),
     Noise(Box<NoiseCtrl>),
-    List(Vec<ListItem<T>>),
+    List(ListCtrl<T>),
     Expression(Box<crate::expr::ExprCtrl>),
     Spring(Box<SpringCtrl<T>>),
     Audio(Box<crate::audio::AudioCtrl>),
@@ -383,6 +450,49 @@ impl RingCtrl {
     }
 }
 
+impl<T: Animatable> ListCtrl<T> {
+    /// The List's value at `t`; with `zero` the entry of that index counts
+    /// as all zeros. Also returns how the result depends on that entry's
+    /// value: `result = base + factor * value` per component.
+    fn eval(&self, t: f32, zero: Option<usize>) -> (Vec<f32>, f32) {
+        let dims = T::dims();
+        let mut r = vec![0.0; dims];
+        let mut factor = 0.0;
+        let total: f32 = self.items.iter().map(|it| it.weight.get_at(t)).sum();
+        for (i, it) in self.items.iter().enumerate() {
+            let w = it.weight.get_at(t) / 100.0;
+            let c = if zero == Some(i) { vec![0.0; dims] } else { it.controller.comps_at(t) };
+            if self.pose_to_pose {
+                // Blend from the result so far to this pose by the weight.
+                for (r, c) in r.iter_mut().zip(c) {
+                    *r += (c - *r) * w;
+                }
+                factor = if zero == Some(i) { w } else { factor * (1.0 - w) };
+            } else {
+                for (r, c) in r.iter_mut().zip(c) {
+                    *r += w * c;
+                }
+                if zero == Some(i) {
+                    factor = w;
+                }
+            }
+        }
+        if self.average && !self.pose_to_pose {
+            let n = if total.abs() > 1e-6 { 100.0 / total } else { 0.0 };
+            r.iter_mut().for_each(|v| *v *= n);
+            factor *= n;
+        }
+        (r, factor)
+    }
+
+    /// The value entry `active` needs for the List to give `nc` at `t`
+    /// (None when the entry has no effect, as with a weight of 0).
+    fn solve_active(&self, nc: &[f32], t: f32, active: usize) -> Option<Vec<f32>> {
+        let (base, factor) = self.eval(t, Some(active));
+        (factor.abs() > 1e-6).then(|| nc.iter().zip(&base).map(|(v, b)| (v - b) / factor).collect())
+    }
+}
+
 impl<T: Animatable> Controller<T> {
     pub fn comps_at(&self, t: f32) -> Vec<f32> {
         match self {
@@ -397,15 +507,7 @@ impl<T: Animatable> Controller<T> {
                 c.resize(T::dims(), 0.0);
                 c
             }
-            Controller::List(items) => {
-                let mut sum = vec![0.0; T::dims()];
-                for it in items {
-                    for (s, c) in sum.iter_mut().zip(it.controller.comps_at(t)) {
-                        *s += it.weight.get_at(t) / 100.0 * c;
-                    }
-                }
-                sum
-            }
+            Controller::List(l) => l.eval(t, None).0,
         }
     }
 
@@ -526,19 +628,11 @@ impl<T: Animatable> Controller<T> {
             Controller::Noise(_) | Controller::Expression(_) | Controller::Audio(_) | Controller::Ring(_) => {}
             // Moving a spring-driven object moves its original motion.
             Controller::Spring(s) => s.inner.set_comps(nc, t, animate),
-            // A List sets its active weighted entry so the sum becomes the value.
-            Controller::List(items) => {
-                let active = list_active(items);
-                let mut others = vec![0.0; nc.len()];
-                for (_, it) in items.iter().enumerate().filter(|(i, _)| *i != active) {
-                    for (o, c) in others.iter_mut().zip(it.controller.comps_at(t)) {
-                        *o += it.weight.get_at(t) / 100.0 * c;
-                    }
-                }
-                if let Some(first) = items.get_mut(active).filter(|f| f.weight.get_at(t) != 0.0) {
-                    let w = first.weight.get_at(t) / 100.0;
-                    let target: Vec<f32> = nc.iter().zip(&others).map(|(v, o)| (v - o) / w).collect();
-                    first.controller.set_comps(&target, t, animate);
+            // A List sets its active weighted entry so the result becomes the value.
+            Controller::List(l) => {
+                let active = list_active(l);
+                if let Some(target) = l.solve_active(nc, t, active) {
+                    l.items[active].controller.set_comps(&target, t, animate);
                 }
             }
         }

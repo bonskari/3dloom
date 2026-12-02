@@ -1355,7 +1355,7 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                 let c = env.background.get().to_array().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
                 painter.rect_filled(rect, 0.0, egui::Color32::from_rgb(c[0], c[1], c[2]));
                 if let Some(path) = env.map().map(str::to_owned) {
-                    if let Some(tex) = app.background_texture(&ctx, &path, 0) {
+                    if let Some(tex) = app.env_background_texture(&ctx, &path) {
                         painter.image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                     }
                 }

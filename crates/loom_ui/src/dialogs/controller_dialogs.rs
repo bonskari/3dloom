@@ -592,10 +592,14 @@ pub fn list(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
         *open = false;
         return;
     };
-    let Ok((_, items)) = read_ctl::<Vec<serde_json::Value>>(&app.state, NodeId(id), &track, "List") else {
+    let Ok((path, body)) = read_ctl::<serde_json::Value>(&app.state, NodeId(id), &track, "List") else {
         *open = false;
         return;
     };
+    let items = loom_scene::param::list_items_json(&body).cloned().unwrap_or_default();
+    let role = loom_scene::tracks::Role::of(&path);
+    let flag = |k: &str| body.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let (average, pose_to_pose) = (flag("average"), flag("pose_to_pose"));
     let entries: Vec<(String, f32, bool)> = items
         .iter()
         .map(|i| (i["name"].as_str().unwrap_or_default().to_owned(), loom_scene::param::list_weight(&i["weight"]).get(), i["active"].as_bool().unwrap_or(false)))
@@ -641,6 +645,16 @@ pub fn list(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
             if r.changed() && !text.is_empty() {
                 run(app, Command::ListRenameController { id, track: track.clone(), index: sel as u32, name: text });
             }
+        }
+        // Average Weights: Position and Scale Lists; Pose to Pose: Rotation Lists.
+        use loom_scene::tracks::Role;
+        let mut on = average;
+        if ui.add_enabled(matches!(role, Role::Position | Role::Scale), egui::Checkbox::new(&mut on, "Average Weights")).clicked() {
+            run(app, Command::ListSetOption { id, track: track.clone(), option: "Average Weights".into(), on });
+        }
+        let mut on = pose_to_pose;
+        if ui.add_enabled(role == Role::Rotation, egui::Checkbox::new(&mut on, "Pose to Pose")).clicked() {
+            run(app, Command::ListSetOption { id, track: track.clone(), option: "Pose to Pose".into(), on });
         }
     });
     store(ctx, &key, sel);

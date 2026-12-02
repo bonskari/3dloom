@@ -2,7 +2,7 @@
 
 use glam::Vec3;
 use loom_scene::anim::{self, FloatTrack, Interp, Key, Ort, TangentType};
-use loom_scene::param::{Controller, ListItem, NoiseCtrl};
+use loom_scene::param::{Controller, ListCtrl, ListItem, NoiseCtrl};
 use loom_scene::Param;
 
 fn track(interp: Interp, keys: &[(f32, f32)], tangent: TangentType) -> FloatTrack {
@@ -163,10 +163,10 @@ fn list_sums_weighted_controllers() {
     let mut keyed = Param::new(0.0f32);
     anim::with(10.0, true, || keyed.set(10.0));
     let p: Param<f32> = Param {
-        controller: Controller::List(vec![
+        controller: Controller::List(ListCtrl::new(vec![
             ListItem { name: "Bezier Float".into(), weight: Param::new(100.0), controller: keyed.controller.clone(), active: false },
             ListItem { name: "Bezier Float".into(), weight: Param::new(50.0), controller: Controller::Constant(4.0), active: false },
-        ]),
+        ])),
     };
     assert!((p.get_at(10.0) - 12.0).abs() < 1e-4);
     assert!(p.is_animated());
@@ -191,6 +191,42 @@ fn list_weights_load_from_plain_numbers_and_key_under_auto_key() {
     anim::with(20.0, true, || items[0].weight.set(100.0));
     assert!(items[0].weight.is_animated(), "the weight is keyed");
     assert!((p.get_at(20.0) - 4.0).abs() < 1e-4);
+    let back: Param<f32> = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(back, p);
+}
+
+#[test]
+fn list_average_weights_and_pose_to_pose() {
+    let item = |w: f32, v: f32| ListItem { name: "Bezier Float".into(), weight: Param::new(w), controller: Controller::Constant(v), active: false };
+    // Additive: 100% of 10 plus 100% of 20.
+    let mut l = ListCtrl::new(vec![item(100.0, 10.0), item(100.0, 20.0)]);
+    let at = |l: &ListCtrl<f32>| Param { controller: Controller::List(l.clone()) }.get_at(0.0);
+    assert!((at(&l) - 30.0).abs() < 1e-4);
+    // Average Weights: the weighted sum over the sum of the weights.
+    l.average = true;
+    assert!((at(&l) - 15.0).abs() < 1e-4);
+    l.items[1].weight = Param::new(300.0);
+    assert!((at(&l) - 17.5).abs() < 1e-4, "(10 + 60) / 4");
+    // Pose to Pose: each entry blends from the result above it to its pose.
+    let mut l = ListCtrl::new(vec![item(100.0, 10.0), item(50.0, 20.0)]);
+    l.pose_to_pose = true;
+    assert!((at(&l) - 15.0).abs() < 1e-4, "halfway from 10 to 20");
+    // With the last weight at 100 the poses above have no effect.
+    l.items[1].weight = Param::new(100.0);
+    assert!((at(&l) - 20.0).abs() < 1e-4);
+    // Setting the value edits the active entry so the result becomes it.
+    l.items[1].weight = Param::new(50.0);
+    let mut p = Param { controller: Controller::List(l) };
+    anim::with(0.0, false, || p.set(16.0));
+    assert!((p.get_at(0.0) - 16.0).abs() < 1e-4);
+    let Controller::List(l) = &p.controller else { panic!() };
+    assert_eq!(l.items[1].controller, Controller::Constant(20.0), "the second entry is untouched");
+    let mut a = ListCtrl::new(vec![item(100.0, 10.0), item(300.0, 20.0)]);
+    a.average = true;
+    let mut p = Param { controller: Controller::List(a) };
+    anim::with(0.0, false, || p.set(20.0));
+    assert!((p.get_at(0.0) - 20.0).abs() < 1e-4, "an averaged List takes the set value too");
+    // Saved and loaded with the options.
     let back: Param<f32> = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
     assert_eq!(back, p);
 }

@@ -1466,7 +1466,7 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
                 return Ok(json!({}));
             }
             let p = tracks::read(&state.scene, t).ok_or("no such track")?;
-            if p.controller_json().get("List").and_then(|l| l.as_array()).is_some_and(|l| l.len() > 1) {
+            if p.controller_json().get("List").and_then(loom_scene::param::list_items_json).is_some_and(|l| l.len() > 1) {
                 return crate::controllers::execute(state, C::ListDeleteController { id: t.node.0, track: t.name.clone(), index: 0 });
             }
             Err(format!("{} can only be replaced (Assign Controller)", t.name))

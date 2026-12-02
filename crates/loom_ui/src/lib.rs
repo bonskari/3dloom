@@ -455,8 +455,9 @@ pub struct LoomApp {
     pub quad_menu: Option<quad_menu::Open>,
     /// The last command picked from a quad menu (its quadrant title repeats it).
     pub quad_last: Option<quad_menu::Last>,
-    /// Loaded viewport background images, keyed by (path, version).
-    pub background_textures: std::collections::HashMap<(String, u32), Option<egui::TextureHandle>>,
+    /// Loaded viewport background images, keyed by path, version and, for an environment background, its
+    /// (Filter, Low Res) preferences.
+    pub background_textures: std::collections::HashMap<(String, u32, Option<(bool, bool)>), Option<egui::TextureHandle>>,
     /// Show Map in Viewport bitmaps decoded once per path.
     pub bitmap_cache: std::collections::HashMap<String, Option<std::sync::Arc<loom_render::Bitmap>>>,
     /// Maps baked to textures (cropped / placed / mirrored bitmaps, procedural maps), by texture key.
@@ -938,7 +939,7 @@ impl LoomApp {
             let patch = n.object.patch().is_some();
             let modified = !(n.modifiers.is_empty() && !nurms && !patch);
             let below = self.below_end_result(id);
-            let world = self.state.scene.object_matrix(n.id);
+            let world = drawn_matrix(&self.state, n);
             // The (time-aware, cached) evaluation stands for the object's
             // geometry: the world meshes are made again only when it, the
             // versions, the transform or the display options change.
@@ -1492,16 +1493,31 @@ impl LoomApp {
 
     /// Texture for a viewport background file, loaded once per version.
     pub fn background_texture(&mut self, ctx: &egui::Context, path: &str, version: u32) -> Option<egui::TextureHandle> {
-        let key = (path.to_owned(), version);
+        self.load_background(ctx, path, version, None)
+    }
+
+    /// The environment background map of a viewport: filtered or not and,
+    /// with Low Res Environment Background, at half its width and height
+    /// (Preferences > Viewports).
+    pub fn env_background_texture(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
+        let p = &self.state.prefs;
+        let opts = (p.filter_env_background, p.low_res_env_background);
+        self.load_background(ctx, path, 0, Some(opts))
+    }
+
+    fn load_background(&mut self, ctx: &egui::Context, path: &str, version: u32, env: Option<(bool, bool)>) -> Option<egui::TextureHandle> {
+        let key = (path.to_owned(), version, env);
         if let Some(t) = self.background_textures.get(&key) {
             return t.clone();
         }
         let found = self.state.paths.resolve_bitmap(path).unwrap_or_else(|| std::path::PathBuf::from(path));
         let loaded = image::open(found).ok().map(|img| {
+            let (filter, low_res) = env.unwrap_or((true, false));
+            let img = if low_res { img.resize_exact((img.width() / 2).max(1), (img.height() / 2).max(1), image::imageops::FilterType::Triangle) } else { img };
             let rgba = img.to_rgba8();
             let size = [rgba.width() as usize, rgba.height() as usize];
             let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-            ctx.load_texture(format!("bg:{path}:{version}"), ci, egui::TextureOptions::LINEAR)
+            ctx.load_texture(format!("bg:{path}:{version}:{env:?}"), ci, if filter { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST })
         });
         if loaded.is_none() {
             self.last_error = Some(format!("could not load background image {path}"));
@@ -1894,6 +1910,18 @@ fn isolation_warning(ctx: &egui::Context, app: &mut LoomApp) {
             let _ = app.dispatch(loom_commands::Command::ExitIsolation);
         }
     });
+}
+
+/// The matrix a node's mesh is drawn (and picked) with: its object matrix,
+/// the camera and light icons sized by Preferences > Non Scaling Object Size.
+pub(crate) fn drawn_matrix(state: &loom_commands::AppState, n: &loom_scene::Node) -> glam::Mat4 {
+    let m = state.scene.object_matrix(n.id);
+    let icon = matches!(n.object, loom_scene::ObjectKind::Camera { .. } | loom_scene::ObjectKind::Light(_));
+    if icon && state.prefs.non_scaling_size != 1.0 {
+        m * glam::Mat4::from_scale(glam::Vec3::splat(state.prefs.non_scaling_size))
+    } else {
+        m
+    }
 }
 
 /// Decodes a Show Map bitmap once per path (a failed load is remembered too).

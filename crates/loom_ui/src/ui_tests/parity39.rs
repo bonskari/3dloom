@@ -181,7 +181,7 @@ fn list_controller_dialog_set_active_cut_paste_and_rename() {
     h.cmd(Command::ListAddController { id: id.0, track: "Position".into(), controller: "Bezier Position".into() });
     let items = |h: &Harness| -> Vec<serde_json::Value> {
         let t = loom_commands::controllers::find_track(&h.app.state, id, "Position").unwrap();
-        loom_scene::tracks::read(&h.app.state.scene, &t).unwrap().controller_json()["List"].as_array().unwrap().clone()
+        loom_scene::tracks::read(&h.app.state.scene, &t).unwrap().controller_json()["List"]["items"].as_array().unwrap().clone()
     };
     let names = |h: &Harness| -> Vec<String> { items(h).iter().map(|i| i["name"].as_str().unwrap().to_owned()).collect() };
     let first = names(&h)[0].clone();

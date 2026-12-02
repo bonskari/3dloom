@@ -45,7 +45,14 @@ fn view_light(s: &LightSample) -> Option<loom_render::ViewLight> {
 pub fn view_lighting(app: &LoomApp, vp: &loom_commands::Viewport, view: Mat4, shading: loom_render::ViewShading) -> loom_render::ViewShading {
     let samples = if vp.scene_lights { loom_scene::light::scene_lights(&app.state.scene, |_| true) } else { Vec::new() };
     if !samples.is_empty() {
-        let lights: Vec<loom_render::ViewLight> = samples.iter().filter_map(view_light).collect();
+        let mut lights: Vec<loom_render::ViewLight> = samples.iter().filter_map(view_light).collect();
+        // Preferences > Attenuate Lights off: attenuated lights light as though unattenuated.
+        if !app.state.prefs.attenuate_lights {
+            for l in &mut lights {
+                l.near = None;
+                l.far = None;
+            }
+        }
         let ambient: Vec3 = samples.iter().filter(|s| s.emitter == Emitter::Ambient).map(|s| s.color).sum();
         let mut shading = shading.with_lights(&lights, ambient.to_array());
         shading.flags |= loom_render::view_flags::SCENE_LIGHTS;
@@ -97,7 +104,7 @@ pub fn draw(painter: &egui::Painter, app: &LoomApp, index: usize, view_proj: Mat
         // Over Bevy's image the icon is not drawn by the shaded pass: draw its edges.
         if realistic {
             let m = l.icon_mesh();
-            let world = scene.object_matrix(n.id);
+            let world = crate::drawn_matrix(&app.state, n);
             for (i, _) in m.half_edges().iter().enumerate() {
                 let e = loom_mesh::HalfEdgeId(i as u32);
                 if m.canonical_edge_id(e) != Some(e) {
