@@ -283,3 +283,61 @@ fn configure_modifier_sets_saves_and_deletes_named_sets() {
     h.frames(2);
     assert!(h.app.state.saved_modifier_sets.is_empty());
 }
+
+/// Preferences > Viewports > Show Vertices As Dots and Size: an Editable
+/// Poly at Vertex level shows its vertices as solid squares of the Size;
+/// off, as tick marks.
+#[test]
+fn preferences_show_vertices_as_dots_and_size() {
+    let mut h = Harness::new();
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [20.0; 3] });
+    h.cmd(Command::ConvertToEditablePoly);
+    h.cmd(Command::SelectionMode { mode: loom_commands::SelectionMode::Vertex });
+    let grey = egui::Color32::from_gray(210);
+    let dots = |h: &Harness, side: f32| -> usize {
+        fn walk(s: &egui::Shape, c: egui::Color32, side: f32, n: &mut usize) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, c, side, n)),
+                egui::Shape::Rect(r) if r.fill == c && (r.rect.width() - side).abs() < 0.01 && (r.rect.height() - side).abs() < 0.01 => *n += 1,
+                _ => {}
+            }
+        }
+        let mut n = 0;
+        h.shapes.iter().for_each(|s| walk(&s.shape, grey, side, &mut n));
+        n
+    };
+    let ticks = |h: &Harness| -> usize {
+        fn walk(s: &egui::Shape, c: egui::Color32, n: &mut usize) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, c, n)),
+                egui::Shape::LineSegment { stroke, .. } if stroke.color == c => *n += 1,
+                _ => {}
+            }
+        }
+        let mut n = 0;
+        h.shapes.iter().for_each(|s| walk(&s.shape, grey, &mut n));
+        n
+    };
+    h.frames(2);
+    let at_default = dots(&h, 4.0);
+    assert!(at_default >= 8, "the box's 8 vertices as squares in each view showing them: {at_default}");
+    h.cmd(Command::Preferences);
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
+    h.click(h.text_rect("Viewports", win).unwrap().center());
+    // Size 5: squares twice that.
+    h.click(h.spinner_after("Size:").center());
+    h.mods = egui::Modifiers::COMMAND;
+    h.key(egui::Key::A);
+    h.mods = egui::Modifiers::NONE;
+    h.run(vec![egui::Event::Text("5".into())]);
+    h.key(egui::Key::Enter);
+    h.frames(2);
+    assert_eq!(h.app.state.prefs.vertex_size, 5);
+    assert_eq!(dots(&h, 10.0), at_default, "bigger squares");
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
+    h.click(h.text_rect("Show Vertices As Dots", win).expect("the checkbox").center());
+    h.frames(2);
+    assert!(!h.app.state.prefs.vertex_dots);
+    assert_eq!(dots(&h, 10.0), 0, "no squares");
+    assert_eq!(ticks(&h), at_default * 2, "a tick mark (two strokes) per vertex");
+}

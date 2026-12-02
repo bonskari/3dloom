@@ -961,6 +961,12 @@ pub struct Prefs {
     pub display_world_axis: bool,
     /// Preferences > Viewports > Mask Viewport to Safe Region.
     pub mask_to_safe_region: bool,
+    /// Preferences > Viewports > Show Vertices As Dots: on, mesh vertices
+    /// show as small solid squares; off, as tick marks (on: this build's
+    /// default, the reference gives none).
+    pub vertex_dots: bool,
+    /// Preferences > Viewports > Size: the vertex size (2 to 7, default 2 as the reference says).
+    pub vertex_size: u32,
     /// Preferences > Viewports > Mouse Control: Zoom About Mouse Point (orthographic, perspective views).
     pub zoom_about_mouse_ortho: bool,
     pub zoom_about_mouse_persp: bool,
@@ -1097,6 +1103,8 @@ impl Default for Prefs {
             grid_nudge_distance: 1.0,
             floating_os_windows: true,
             display_world_axis: true,
+            vertex_dots: true,
+            vertex_size: 2,
             mask_to_safe_region: false,
             zoom_about_mouse_ortho: true,
             zoom_about_mouse_persp: false,
@@ -1212,6 +1220,8 @@ impl Prefs {
             "Floating Windows as OS Windows" => b(self.floating_os_windows),
             "Display World Axis" => b(self.display_world_axis),
             "Mask Viewport to Safe Region" => b(self.mask_to_safe_region),
+            "Show Vertices As Dots" => b(self.vertex_dots),
+            "Vertex Size" => self.vertex_size as f64,
             "Zoom About Mouse Point Orthographic" => b(self.zoom_about_mouse_ortho),
             "Zoom About Mouse Point Perspective" => b(self.zoom_about_mouse_persp),
             "Right Click Menu over Selected Only" => b(self.right_click_selected_only),
@@ -1318,6 +1328,8 @@ impl Prefs {
             "Floating Windows as OS Windows" => self.floating_os_windows = on,
             "Display World Axis" => self.display_world_axis = on,
             "Mask Viewport to Safe Region" => self.mask_to_safe_region = on,
+            "Show Vertices As Dots" => self.vertex_dots = on,
+            "Vertex Size" => self.vertex_size = v.round().clamp(2.0, 7.0) as u32,
             "Zoom About Mouse Point Orthographic" => self.zoom_about_mouse_ortho = on,
             "Zoom About Mouse Point Perspective" => self.zoom_about_mouse_persp = on,
             "Right Click Menu over Selected Only" => self.right_click_selected_only = on,

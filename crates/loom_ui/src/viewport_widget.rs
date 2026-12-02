@@ -2914,11 +2914,18 @@ fn draw_mode_overlays(
             if !app.state.show_vertices && !edited && !ticks {
                 continue;
             }
+            // Preferences > Viewports: small solid squares of the vertex Size
+            // (twice it in pixels: this build's scale), or tick marks.
+            let size = app.state.prefs.vertex_size.clamp(2, 7) as f32;
             for vertex in mesh.vertices() {
-                if let Some(sp) = project_world_to_screen(vertex.position, view_proj, viewport_rect)
-                {
-                    painter.circle_filled(sp, 3.0, color);
-                    painter.circle_stroke(sp, 4.0, egui::Stroke::new(1.0_f32, egui::Color32::BLACK));
+                if let Some(sp) = project_world_to_screen(vertex.position, view_proj, viewport_rect) {
+                    if app.state.prefs.vertex_dots {
+                        painter.rect_filled(egui::Rect::from_center_size(sp, egui::vec2(size * 2.0, size * 2.0)), 0.0, color);
+                    } else {
+                        let s = egui::Stroke::new(1.0_f32, color);
+                        painter.line_segment([sp - egui::vec2(size, 0.0), sp + egui::vec2(size, 0.0)], s);
+                        painter.line_segment([sp - egui::vec2(0.0, size), sp + egui::vec2(0.0, size)], s);
+                    }
                 }
             }
         }
