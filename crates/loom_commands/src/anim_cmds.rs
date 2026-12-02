@@ -708,6 +708,43 @@ fn node_key_times(state: &AppState, id: NodeId) -> Vec<(TrackPath, Vec<f32>)> {
     entry
 }
 
+/// The objects whose keys the track bar shows: the selection, and with
+/// Parameter Collector's Show Keys / Show Selected Keys in Track Bar the
+/// objects of the current collection's (selected) parameters.
+fn bar_nodes(state: &AppState) -> Vec<NodeId> {
+    let mut ids: Vec<NodeId> = state.selection.iter().copied().collect();
+    let tb = state.collector_track_bar;
+    if let Some(c) = state.scene.collector.current().filter(|_| tb.show || tb.show_selected) {
+        for p in c.params().filter(|p| tb.show || p.selected) {
+            if state.scene.node(p.node).is_some() && !ids.contains(&p.node) {
+                ids.push(p.node);
+            }
+        }
+    }
+    ids
+}
+
+/// Parameter Collector's Isolate Keys / Isolate Selected Keys in Track Bar:
+/// the track bar shows only the keys of the collection's (selected)
+/// parameters, each its own component's. None when neither is on.
+fn collector_isolated(state: &AppState) -> Option<Vec<(TrackPath, Vec<f32>)>> {
+    let tb = state.collector_track_bar;
+    if !(tb.isolate || tb.isolate_selected) {
+        return None;
+    }
+    let c = state.scene.collector.current()?;
+    Some(
+        c.params()
+            .filter(|p| tb.isolate || p.selected)
+            .filter_map(|p| {
+                let n = state.scene.node(p.node)?;
+                let (t, _) = crate::collector::key_track(n, &p.param)?;
+                Some((t, crate::collector::key_times(n, &p.param)))
+            })
+            .collect(),
+    )
+}
+
 /// The kinds of track a track bar key belongs to (the track bar colours
 /// position, rotation and scale keys apart from the others).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -722,26 +759,25 @@ pub struct KeyKinds {
 /// them) with the kinds of track keyed there.
 pub fn selection_key_kinds(state: &AppState) -> Vec<(f32, KeyKinds)> {
     let mut out: Vec<(f32, KeyKinds)> = Vec::new();
-    for id in &state.selection {
-        for (t, ts) in node_key_times(state, *id) {
-            if !track_bar_allows(state, &t) {
-                continue;
-            }
-            for time in ts {
-                let i = match out.iter().position(|(x, _)| (*x - time).abs() < 1e-4) {
-                    Some(i) => i,
-                    None => {
-                        out.push((time, KeyKinds::default()));
-                        out.len() - 1
-                    }
-                };
-                let k = &mut out[i].1;
-                match (t.owner == TrackOwner::Transform, t.pointer.as_str()) {
-                    (true, "/position") => k.position = true,
-                    (true, "/rotation") => k.rotation = true,
-                    (true, "/scale") => k.scale = true,
-                    _ => k.other = true,
+    let keyed: Vec<(TrackPath, Vec<f32>)> = match collector_isolated(state) {
+        Some(v) => v,
+        None => bar_nodes(state).into_iter().flat_map(|id| node_key_times(state, id)).filter(|(t, _)| track_bar_allows(state, t)).collect(),
+    };
+    for (t, ts) in keyed {
+        for time in ts {
+            let i = match out.iter().position(|(x, _)| (*x - time).abs() < 1e-4) {
+                Some(i) => i,
+                None => {
+                    out.push((time, KeyKinds::default()));
+                    out.len() - 1
                 }
+            };
+            let k = &mut out[i].1;
+            match (t.owner == TrackOwner::Transform, t.pointer.as_str()) {
+                (true, "/position") => k.position = true,
+                (true, "/rotation") => k.rotation = true,
+                (true, "/scale") => k.scale = true,
+                _ => k.other = true,
             }
         }
     }
@@ -752,10 +788,15 @@ pub fn selection_key_kinds(state: &AppState) -> Vec<(f32, KeyKinds)> {
 /// Every key time of the selection's tracks (as the track bar filter shows them).
 pub fn selection_key_times(state: &AppState) -> Vec<f32> {
     let mut times = Vec::new();
-    for id in &state.selection {
-        for (t, ts) in node_key_times(state, *id) {
-            if track_bar_allows(state, &t) {
-                times.extend(ts);
+    match collector_isolated(state) {
+        Some(v) => times.extend(v.into_iter().flat_map(|(_, ts)| ts)),
+        None => {
+            for id in bar_nodes(state) {
+                for (t, ts) in node_key_times(state, id) {
+                    if track_bar_allows(state, &t) {
+                        times.extend(ts);
+                    }
+                }
             }
         }
     }

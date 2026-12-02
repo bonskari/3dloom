@@ -138,11 +138,19 @@ fn parameter_collector_notes_rename_the_parameter() {
     h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
     let id = *h.app.state.selection.iter().next().unwrap();
     h.cmd(Command::AddCustomAttribute { id: Some(id.0), name: "Wiggle".into(), attr_type: Some("float".into()), value: Some(1.0), min: Some(0.0), max: Some(10.0) });
+    h.cmd(Command::CollectorAddParameters { params: vec![loom_commands::collector::ParamArg { id: id.0, param: "Wiggle".into() }], new_rollout: true });
     h.cmd(Command::ParameterCollector);
     h.frames(2);
     let pc = window_rect(&h, egui::Id::new("Parameter Collector"));
     let label = h.text_rect("Wiggle", pc).expect("the parameter in the collector");
-    right_click(&mut h, egui::pos2(label.left() - 10.0, label.center().y));
+    let button = h
+        .widgets
+        .iter()
+        .filter(|(r, _, b)| *r == egui::accesskit::Role::Button && b.max.x <= label.min.x + 1.0 && (b.center().y - label.center().y).abs() < label.height())
+        .max_by(|a, b| a.2.min.x.total_cmp(&b.2.min.x))
+        .map(|w| w.2)
+        .expect("the Select Parameter button");
+    right_click(&mut h, button.center());
     h.frames(2);
     let notes = window_rect(&h, egui::Id::new("parameter_collector_notes"));
     let name_label = h.text_rect("Parameter Name:", notes).expect("the Parameter Name field's label");
@@ -153,15 +161,15 @@ fn parameter_collector_notes_rename_the_parameter() {
     h.click(egui::pos2(notes_label.left() + 40.0, notes_label.bottom() + 20.0));
     h.run(vec![egui::Event::Text("drives the jitter".into())]);
     h.frames(2);
-    let attr = h.app.state.scene.node(id).unwrap().custom_attributes[0].clone();
-    assert_eq!(attr.display_name, "Shake");
+    let param = |h: &Harness| h.app.state.scene.collector.current().unwrap().rollouts[0].params[0].clone();
+    assert_eq!(param(&h).display_name, "Shake");
     assert!(h.text_rect("Shake", window_rect(&h, egui::Id::new("Parameter Collector"))).is_some(), "the collector shows the new name");
     // Back to the name field: the Notes text is kept.
     h.click(egui::pos2(name_label.left() + 40.0, name_label.bottom() + 12.0));
     h.frames(2);
-    assert_eq!(h.app.state.scene.node(id).unwrap().custom_attributes[0].notes, "drives the jitter");
+    assert_eq!(param(&h).notes, "drives the jitter");
     h.cmd(Command::UndoSceneOperation);
-    assert_eq!(h.app.state.scene.node(id).unwrap().custom_attributes[0].notes, "", "one undo step for the notes");
+    assert_eq!(param(&h).notes, "", "one undo step for the notes");
 }
 
 /// FBX Export: with Show Warning Manager on (the default) OK shows the

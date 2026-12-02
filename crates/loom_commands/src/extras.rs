@@ -620,8 +620,8 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             Ok(json!({ "dialog": "AddCustomAttributes" }))
         }
         C::ParameterCollector => {
-            state.dialog = Some(Dialog::ParameterCollector);
-            Ok(json!({ "dialog": "ParameterCollector" }))
+            state.parameter_collector_open = true;
+            Ok(json!({ "open": true }))
         }
         C::AddCustomAttribute { id, name, attr_type, value, min, max } => {
             add_custom_attribute(state, id.map(NodeId), name, attr_type.unwrap_or_else(|| "float".into()), value.unwrap_or(0.0), min.unwrap_or(-100.0), max.unwrap_or(100.0))

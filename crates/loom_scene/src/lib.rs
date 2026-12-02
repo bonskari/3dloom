@@ -23,6 +23,7 @@ pub mod param;
 pub mod expr;
 pub mod audio;
 pub mod tracks;
+pub mod collector;
 pub mod scene;
 pub mod material;
 pub mod material_types;

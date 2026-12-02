@@ -74,6 +74,9 @@ pub struct Scene {
     /// Animation > Reaction Manager: masters and the slaves that react to them.
     #[serde(default)]
     pub reactions: Vec<Reaction>,
+    /// Animation > Parameter Collector: the collections.
+    #[serde(default)]
+    pub collector: crate::collector::ParameterCollector,
     /// Solved local matrices of the chains' bones, for the scene version they were solved at.
     #[serde(skip)]
     ik_cache: std::cell::RefCell<(u64, Option<f32>, std::collections::HashMap<NodeId, Mat4>)>,
@@ -502,6 +505,7 @@ impl Scene {
             scene_states: Vec::new(),
             parameter_wires: Vec::new(),
             reactions: Vec::new(),
+            collector: Default::default(),
             ik_cache: Default::default(),
             ik_solving: std::cell::Cell::new(false),
             eval_in_progress: Default::default(),

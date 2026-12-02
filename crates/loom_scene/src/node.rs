@@ -2412,6 +2412,9 @@ pub struct NodeProps {
     pub joints: crate::ik::NodeJoints,
     #[serde(default)]
     pub custom_attributes: Vec<CustomAttribute>,
+    /// Parameter Collector > Put / Link to Object: collections stored here.
+    #[serde(default)]
+    pub collections: Vec<crate::collector::ParamCollection>,
     #[serde(default)]
     pub container: Option<ContainerInfo>,
     pub display: DisplayProps,
@@ -2465,6 +2468,9 @@ pub struct Node {
     /// Animation > Add Custom Attributes / Parameter Collector.
     #[serde(default)]
     pub custom_attributes: Vec<CustomAttribute>,
+    /// Parameter Collector > Put / Link to Object: collections stored on the object.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collections: Vec<crate::collector::ParamCollection>,
     /// Tools > Containers metadata when this node is a Container head.
     #[serde(default)]
     pub container: Option<ContainerInfo>,
@@ -2575,6 +2581,7 @@ impl PartialEq for Node {
             && self.inherit == o.inherit
             && self.joints == o.joints
             && self.custom_attributes == o.custom_attributes
+            && self.collections == o.collections
             && self.container == o.container
             && self.display == o.display
             && self.layer == o.layer
@@ -2739,6 +2746,7 @@ impl Node {
             inherit: self.inherit,
             joints: self.joints,
             custom_attributes: self.custom_attributes.clone(),
+            collections: self.collections.clone(),
             channel_names: self.channel_names.clone(),
             container: self.container.clone(),
             display: self.display.clone(),
@@ -2759,6 +2767,7 @@ impl Node {
         self.inherit = p.inherit;
         self.joints = p.joints;
         self.custom_attributes = p.custom_attributes;
+        self.collections = p.collections;
         self.container = p.container;
         self.display = p.display.clone();
         self.instance_of = p.instance_of;
@@ -2815,6 +2824,7 @@ impl Node {
             inherit: Axes3::ALL,
             joints: crate::ik::NodeJoints::default(),
             custom_attributes: Vec::new(),
+            collections: Vec::new(),
             container: None,
             display: DisplayProps::default(),
             layer: 0,

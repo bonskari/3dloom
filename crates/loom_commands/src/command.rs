@@ -155,6 +155,11 @@ impl ArgSchema for crate::track_view::KeyArg {
         json!({"type":"object","properties":{"id":{"type":"integer","minimum":0},"track":{"type":"string"},"comp":{"type":"integer","minimum":0},"time":{"type":"number"}},"required":["id","track","time"]})
     }
 }
+impl ArgSchema for crate::collector::ParamArg {
+    fn schema() -> Value {
+        json!({"type":"object","properties":{"id":{"type":"integer","minimum":0},"param":{"type":"string"}},"required":["id","param"]})
+    }
+}
 impl ArgSchema for Value {
     fn schema() -> Value {
         json!({})
@@ -2400,6 +2405,32 @@ commands! {
     SetCustomAttribute => "Set Custom Attribute", Loom, "Set custom attribute `name` on node `id` to `value`." { id: u64, name: String, value: f32 };
     SetParameterNotes => "Set Parameter Notes", Loom, "Parameter Collector > Notes (right-click a parameter's select button) for custom attribute `name` of node `id`: Parameter Name (the name Parameter Collector shows; empty: its own), URL and Notes; omitted fields keep their text." { id: u64, name: String, display_name: Option<String>, url: Option<String>, notes: Option<String> };
     DeleteCustomAttribute => "Delete Custom Attribute", Loom, "Remove custom attribute `name` from node `id`." { id: u64, name: String };
+    CollectorNewCollection => "Parameter Collector New Collection", Loom, "Parameter Collector > New Collection: a new, empty, unnamed collection becomes current (the current one needs a name).";
+    CollectorDuplicateCollection => "Parameter Collector Duplicate Collection", Loom, "Parameter Collector > Duplicate Collection: an unnamed copy of the current (named) collection becomes current.";
+    CollectorDeleteCollection => "Parameter Collector Delete Collection", Loom, "Parameter Collector > Delete Collection: remove the current (named) collection.";
+    CollectorNameCollection => "Parameter Collector Name Collection", Loom, "Parameter Collector's collection name field (Enter): names an unnamed current collection; a named one is duplicated under `name`." { name: String };
+    CollectorChooseCollection => "Parameter Collector Choose Collection", Loom, "Parameter Collector's collection list: make collection `index` current." { index: u32 };
+    CollectorAddParameters => "Parameter Collector Add Parameters", Loom, "Parameter Collector > Add to Selected Rollout / Add to New Rollout (`new_rollout`): collect `params` (node id and single-value track name, e.g. \"Position X\")." { params: Vec<crate::collector::ParamArg>, new_rollout: bool };
+    CollectorSelectParameter => "Parameter Collector Select Parameter", Loom, "Parameter Collector: the Select Parameter button of parameter `index` of rollout `rollout` (toggles; `on` sets)." { rollout: u32, index: u32, on: Option<bool> };
+    CollectorSelectRollout => "Parameter Collector Select Rollout", Loom, "Parameter Collector: the bar under rollout `rollout`'s title selects it (only one at a time; again deselects)." { rollout: u32 };
+    CollectorSelect => "Parameter Collector Select", Loom, "Parameter Collector > Edit > Select All / Select All Rollout / Select None / Select Invert (`mode`: all, rollout, none, invert)." { mode: String };
+    CollectorDeleteSelected => "Parameter Collector Delete Selected", Loom, "Parameter Collector > Delete Selected: the selected parameters.";
+    CollectorDeleteAll => "Parameter Collector Delete All", Loom, "Parameter Collector > Delete All: every parameter and rollout.";
+    CollectorSetMode => "Parameter Collector Set Mode", Loom, "Parameter Collector > Multiple Edits and Absolute/Relative (`relative` on = Relative)." { multiple_edits: Option<bool>, relative: Option<bool> };
+    CollectorSetValue => "Parameter Collector Set Value", Loom, "Parameter Collector: set parameter `index` of rollout `rollout` to `value` (Relative mode: add it); with Multiple Edits the selected parameters of the same kind change by the same amount." { rollout: u32, index: u32, value: f32 };
+    CollectorMoveParameters => "Parameter Collector Move Parameters", Loom, "Parameter Collector > Move Up / Move Down / Move Up By Rollout / Move Down By Rollout (`direction`: up, down, up_rollout, down_rollout) for the selected parameters." { direction: String };
+    CollectorKey => "Parameter Collector Key", Loom, "Parameter Collector > Key All (`all`) / Key Selected: key the parameters at the current frame (Auto Key on)." { all: bool };
+    CollectorReset => "Parameter Collector Reset", Loom, "Parameter Collector > Reset All (`all`) / Reset Selected: numeric parameters to 0." { all: bool };
+    CollectorNewRollout => "Parameter Collector New Rollout", Loom, "Parameter Collector > Rollout > New Rollout (with copies of the selected parameters: `selected_parameters`)." { selected_parameters: bool };
+    CollectorRenameRollout => "Parameter Collector Rename Rollout", Loom, "Parameter Collector > Rollout > Rename Rollout: the selected rollout." { name: String };
+    CollectorDeleteRollout => "Parameter Collector Delete Rollout", Loom, "Parameter Collector > Rollout > Delete Rollout (`move_to` up / down: its parameters go to the rollout above / below)." { move_to: Option<String> };
+    CollectorMoveRollout => "Parameter Collector Move Rollout", Loom, "Parameter Collector: drag rollout `from`'s title bar to place `to`." { from: u32, to: u32 };
+    CollectorRolloutOpen => "Parameter Collector Rollout Open", Loom, "Parameter Collector: expand or collapse rollout `rollout` (a click on its title bar)." { rollout: u32, open: bool };
+    CollectorSetNotes => "Parameter Collector Set Notes", Loom, "Parameter Collector > Notes: Parameter Name (shown instead of the track name; empty: its own), URL and Notes for one parameter (`rollout`, `index`) or all selected ones (Edit > Edit Notes); omitted fields keep their text." { rollout: Option<u32>, index: Option<u32>, display_name: Option<String>, url: Option<String>, notes: Option<String> };
+    CollectorTrackBarKeys => "Parameter Collector Track Bar Keys", Loom, "Parameter Collector > Collection > Show Keys / Isolate Keys / Show Selected Keys / Isolate Selected Keys in Track Bar (`option`: show, isolate, show_selected, isolate_selected)." { option: String, on: bool };
+    CollectorPutToObject => "Parameter Collector Put to Object", Loom, "Parameter Collector > Put to Object / Link to Object (`link`: the stored copy follows every change): store the current collection on object `id`." { id: u64, link: bool };
+    CollectorGetFromObject => "Parameter Collector Get from Object", Loom, "Parameter Collector > Get from Object: collection `index` stored on object `id` becomes current." { id: u64, index: u32 };
+    CollectorRemoveFromObject => "Parameter Collector Remove from Object", Loom, "Parameter Collector > Remove from Object: delete collection `index` stored on object `id`." { id: u64, index: u32 };
     CreateContainer => "Create Container", MainUI, "Tools > Containers > Create Container from Selection: wrap the selected objects in a Container node." { name: Option<String>, path: Option<String> };
     SaveContainer => "Save Container", Loom, "Tools > Containers > Save Container: save the selected Container to its definition file (`path`)." { id: Option<u64>, path: Option<String> };
     UnloadContainer => "Unload Container", Loom, "Tools > Containers > Unload Container: save and unload the selected Container's contents." { id: Option<u64> };

@@ -2104,6 +2104,8 @@ pub struct AppState {
     /// Rendering > Material Editor (M): its own modeless window, open beside
     /// `dialog` so the bitmap chooser its Maps buttons open does not close it.
     pub material_editor_open: bool,
+    /// Animation > Parameter Collector (Alt+2): its own modeless window.
+    pub parameter_collector_open: bool,
     /// Material Editor > Material/Map Navigator: its own modeless window.
     pub material_navigator_open: bool,
     /// Rendering > Material Explorer is open.
@@ -2340,6 +2342,12 @@ pub struct AppState {
     /// Spring, Audio) edits.
     pub ctl_track: Option<(u64, String)>,
     pub reaction_create_mode: bool,
+    /// Parameter Collector > Multiple Edits (off by default).
+    pub collector_multiple_edits: bool,
+    /// Parameter Collector > Absolute/Relative: on = Relative (off by default).
+    pub collector_relative: bool,
+    /// Parameter Collector > Collection > Show / Isolate (Selected) Keys in Track Bar.
+    pub collector_track_bar: crate::collector::CollectorTrackBar,
     /// Propagate Unhide/Unfreeze > Ask: the layers waiting for an answer
     /// (layer ids, unhide, unfreeze).
     pub pending_layer_propagation: Option<(Vec<u32>, bool, bool)>,
@@ -2600,6 +2608,7 @@ impl AppState {
             hide_category: HideCategories::default(),
             dialog: None,
             material_editor_open: false,
+            parameter_collector_open: false,
             material_navigator_open: false,
             material_explorer_open: false,
             bitmap_path_editor_open: false,
@@ -2731,6 +2740,9 @@ impl AppState {
             anim_layer_clipboard: None,
             ctl_track: None,
             reaction_create_mode: false,
+            collector_multiple_edits: false,
+            collector_relative: false,
+            collector_track_bar: Default::default(),
             pending_layer_propagation: None,
             reaction_picked_node: None,
             wheel: Default::default(),

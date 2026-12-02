@@ -3,6 +3,7 @@
 pub mod rename_objects;
 pub mod xref_records;
 pub mod wiring;
+pub mod param_collector;
 pub mod controller_dialogs;
 pub mod display_floater;
 pub mod selection_floater;
@@ -120,6 +121,14 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp) {
             app.state.material_editor_open = false;
         }
     }
+    // The Parameter Collector is a window of its own: Key Info opens beside it.
+    if app.state.parameter_collector_open {
+        let mut open = true;
+        param_collector::show(ctx, app, &mut open);
+        if !open {
+            app.state.parameter_collector_open = false;
+        }
+    }
     // Environment and Effects is a window of its own too (8).
     environment::show(ctx, app);
     // The VertexPaint dialog floats while a VertexPaint entry is active in the Modify panel.
@@ -209,7 +218,6 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp) {
         Dialog::RenameObjects => rename_objects::show(ctx, app, &mut open),
         Dialog::ParameterWiring => wiring::parameter_wiring(ctx, app, &mut open),
         Dialog::AddCustomAttributes => wiring::add_custom_attributes(ctx, app, &mut open),
-        Dialog::ParameterCollector => wiring::parameter_collector(ctx, app, &mut open),
         Dialog::CustomizeUI => customize_ui::show(ctx, app, &mut open),
         Dialog::PolySettings(kind) => poly_settings::show(ctx, app, kind, &mut open),
         Dialog::Detach => detach::show(ctx, app, &mut open),

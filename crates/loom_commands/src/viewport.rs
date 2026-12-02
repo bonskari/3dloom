@@ -569,7 +569,6 @@ pub enum Dialog {
     ManageSceneStates,
     ParameterWiring,
     AddCustomAttributes,
-    ParameterCollector,
     GridAndSnapSettings,
     Align,
     AlignToView,

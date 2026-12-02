@@ -44,6 +44,7 @@ pub mod xref;
 pub mod rig;
 pub mod helpers;
 pub mod extras;
+pub mod collector;
 pub mod spacing;
 pub mod biped;
 pub mod biped_footsteps;
