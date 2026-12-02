@@ -495,6 +495,12 @@ pub struct LensCurves {
     pub radial_falloff_bezier: Vec<bool>,
     pub circular_falloff_bezier: Vec<bool>,
     pub radial_size_bezier: Vec<bool>,
+    /// A Bezier point's handle: the slope (dy/dx) the curve passes through
+    /// it with, its two handles in line; None (or missing) takes the slope
+    /// between its neighbours.
+    pub radial_falloff_slopes: Vec<Option<f32>>,
+    pub circular_falloff_slopes: Vec<Option<f32>>,
+    pub radial_size_slopes: Vec<Option<f32>>,
 }
 
 impl Default for LensCurves {
@@ -502,7 +508,7 @@ impl Default for LensCurves {
     /// swatches (white) and Mix (0) are this build's.
     fn default() -> Self {
         let fade = vec![[0.0, 1.0], [1.0, 0.0]];
-        Self { radial_falloff: fade.clone(), circular: [Vec3::ONE; 4], mix: 0.0, circular_falloff: fade, radial_size: vec![[0.0, 1.0], [1.0, 1.0]], radial_falloff_bezier: Vec::new(), circular_falloff_bezier: Vec::new(), radial_size_bezier: Vec::new() }
+        Self { radial_falloff: fade.clone(), circular: [Vec3::ONE; 4], mix: 0.0, circular_falloff: fade, radial_size: vec![[0.0, 1.0], [1.0, 1.0]], radial_falloff_bezier: Vec::new(), circular_falloff_bezier: Vec::new(), radial_size_bezier: Vec::new(), radial_falloff_slopes: Vec::new(), circular_falloff_slopes: Vec::new(), radial_size_slopes: Vec::new() }
     }
 }
 
@@ -525,10 +531,11 @@ impl LensCurves {
     }
 
     /// The value of curve `points` at `x` with its Bezier points: a segment
-    /// with a Bezier end is a cubic whose slope there is the slope between
-    /// that point's neighbours (an end point's: its segment's); a corner
-    /// point keeps its segment's straight slope. Held past the ends.
-    pub fn at_curve(points: &[[f32; 2]], bezier: &[bool], x: f32) -> f32 {
+    /// with a Bezier end is a cubic whose slope there is the point's handle
+    /// slope (`slopes`), else the slope between that point's neighbours (an
+    /// end point's: its segment's); a corner point keeps its segment's
+    /// straight slope. Held past the ends.
+    pub fn at_curve(points: &[[f32; 2]], bezier: &[bool], slopes: &[Option<f32>], x: f32) -> f32 {
         let smooth = |i: usize| bezier.get(i).copied().unwrap_or(false);
         let Some(first) = points.first() else { return 1.0 };
         if x <= first[0] {
@@ -550,6 +557,9 @@ impl LensCurves {
                 let tangent = |j: usize| -> f32 {
                     if !smooth(j) {
                         return straight;
+                    }
+                    if let Some(s) = slopes.get(j).copied().flatten() {
+                        return s;
                     }
                     let a = points[j.saturating_sub(1)];
                     let b = points[(j + 1).min(points.len() - 1)];

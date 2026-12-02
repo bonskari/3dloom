@@ -759,17 +759,18 @@ fn curve_window(ctx: &egui::Context, app: &mut LoomApp, i: usize, g: &loom_scene
         "Manual" => &g.manual_secondary.curves,
         _ => &g.auto_secondary.curves,
     };
-    let (points, bezier, key) = match curve {
-        "Radial Falloff" => (&curves.radial_falloff, &curves.radial_falloff_bezier, "radial_falloff"),
-        "Circular Falloff" => (&curves.circular_falloff, &curves.circular_falloff_bezier, "circular_falloff"),
-        _ => (&curves.radial_size, &curves.radial_size_bezier, "radial_size"),
+    let (points, bezier, slopes, key) = match curve {
+        "Radial Falloff" => (&curves.radial_falloff, &curves.radial_falloff_bezier, &curves.radial_falloff_slopes, "radial_falloff"),
+        "Circular Falloff" => (&curves.circular_falloff, &curves.circular_falloff_bezier, &curves.circular_falloff_slopes, "circular_falloff"),
+        _ => (&curves.radial_size, &curves.radial_size_bezier, &curves.radial_size_slopes, "radial_size"),
     };
     let mut open = true;
     egui::Window::new(curve).id(egui::Id::new("lens_curve_window")).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
         ui.label(format!("{element} element"));
-        if let Some((pts, flags)) = crate::curve_graph::show_dialog(ui, &format!("lens_{curve}"), points, bezier) {
+        if let Some((pts, flags, handles)) = crate::curve_graph::show_dialog(ui, &format!("lens_{curve}"), points, bezier, slopes) {
             let flags_key = format!("{key}_bezier");
-            run(app, "Lens Element Curves", json!({ "index": i, "element": element, key: pts, flags_key: flags }));
+            let slopes_key = format!("{key}_slopes");
+            run(app, "Lens Element Curves", json!({ "index": i, "element": element, key: pts, flags_key: flags, slopes_key: handles }));
         }
     });
     if !open {

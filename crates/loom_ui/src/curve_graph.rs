@@ -5,6 +5,20 @@
 use eframe::egui;
 
 const POINT: f32 = 6.0;
+/// A Bezier handle's length on screen, either side of its point.
+const HANDLE: f32 = 24.0;
+
+/// The slope a Bezier point takes without a handle of its own: between its
+/// neighbours (an end point's: its segment's), as `LensCurves::at_curve`.
+fn auto_slope(points: &[[f32; 2]], j: usize) -> f32 {
+    let a = points[j.saturating_sub(1)];
+    let b = points[(j + 1).min(points.len() - 1)];
+    if (b[0] - a[0]).abs() > 1e-6 {
+        (b[1] - a[1]) / (b[0] - a[0])
+    } else {
+        0.0
+    }
+}
 
 /// Draws the graph of `points` (x and y in 0..1) and returns the edited
 /// points when an edit finishes (a drag released, an inserted or deleted point).
@@ -118,11 +132,13 @@ struct DialogState {
     view: [f32; 4],
     /// The pointer where the drag started, the points and view then.
     drag: Option<(egui::Pos2, Vec<[f32; 2]>, [f32; 4])>,
+    /// A Bezier point whose handle is being dragged, and its slope so far.
+    handle: Option<(usize, f32)>,
 }
 
 impl Default for DialogState {
     fn default() -> Self {
-        Self { tool: Tool::Move, selected: Vec::new(), view: [-0.05, 1.05, -0.1, 1.1], drag: None }
+        Self { tool: Tool::Move, selected: Vec::new(), view: [-0.05, 1.05, -0.1, 1.1], drag: None, handle: None }
     }
 }
 
@@ -132,14 +148,17 @@ impl Default for DialogState {
 /// the graph, where a click selects a point (Ctrl adds) and the tool drags;
 /// the status bar's Horizontal / Vertical Position of the selected point,
 /// Pan, Zoom Extents (all, horizontal, vertical), Zoom Horizontally /
-/// Vertically, Zoom and Zoom Region. Returns the edited points and their
-/// Bezier flags when an edit finishes.
-pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier: &[bool]) -> Option<(Vec<[f32; 2]>, Vec<bool>)> {
+/// Vertically, Zoom and Zoom Region. A selected Bezier point shows its two
+/// handles (in line); dragging either sets the slope the curve passes
+/// through the point with. Returns the edited points, their Bezier flags and
+/// handle slopes when an edit finishes.
+pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier: &[bool], slopes: &[Option<f32>]) -> Option<(Vec<[f32; 2]>, Vec<bool>, Vec<Option<f32>>)> {
     let id = ui.id().with(("curve_dialog", id_salt));
     let mut st: DialogState = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
     let flags: Vec<bool> = (0..points.len()).map(|i| bezier.get(i).copied().unwrap_or(false)).collect();
+    let mut handles: Vec<Option<f32>> = (0..points.len()).map(|i| slopes.get(i).copied().flatten()).collect();
     st.selected.retain(|i| *i < points.len());
-    let mut result: Option<(Vec<[f32; 2]>, Vec<bool>)> = None;
+    let mut result: Option<(Vec<[f32; 2]>, Vec<bool>, Vec<Option<f32>>)> = None;
     let tool_button = |ui: &mut egui::Ui, st: &mut DialogState, label: &str, tool: Tool, tip: &str| {
         if ui.selectable_label(st.tool == tool, label).on_hover_text(tip).clicked() {
             st.tool = tool;
@@ -179,15 +198,16 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
         });
         let deletable: Vec<usize> = st.selected.iter().copied().filter(|i| *i != 0 && *i + 1 != points.len()).collect();
         if ui.add_enabled(!deletable.is_empty(), egui::Button::new("Delete Point")).on_hover_text("Delete the selected points (not the ends)").clicked() {
-            let (mut pts, mut fl) = (Vec::new(), Vec::new());
+            let (mut pts, mut fl, mut hs) = (Vec::new(), Vec::new(), Vec::new());
             for (i, p) in points.iter().enumerate() {
                 if !deletable.contains(&i) {
                     pts.push(*p);
                     fl.push(flags[i]);
+                    hs.push(handles[i]);
                 }
             }
             st.selected.clear();
-            result = Some((pts, fl));
+            result = Some((pts, fl, hs));
         }
     });
     let width = ui.available_width().clamp(260.0, 420.0);
@@ -200,10 +220,21 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
     let ctrl = ui.input(|i| i.modifiers.ctrl);
     let pointer = response.interact_pointer_pos();
     let moving = matches!(st.tool, Tool::Move | Tool::MoveHorizontal | Tool::MoveVertical | Tool::ScalePoint);
+    // A selected Bezier point's handle ends: the slope through the point, a
+    // fixed length either side on screen.
+    let slope_of = |i: usize| handles[i].unwrap_or_else(|| auto_slope(points, i));
+    let handle_ends = |i: usize, s: f32| -> [egui::Pos2; 2] {
+        let c = to_screen(points[i]);
+        let d = egui::vec2(inner.width() / (x1 - x0), -s * inner.height() / (y1 - y0)).normalized() * HANDLE;
+        [c - d, c + d]
+    };
+    let on_handle = |p: egui::Pos2| st.selected.iter().copied().filter(|i| flags[*i]).find(|i| handle_ends(*i, slope_of(*i)).iter().any(|e| e.distance(p) <= POINT));
     if response.drag_started() {
         // From where the button went down, not where the drag was recognised.
         if let Some(p) = ui.input(|i| i.pointer.press_origin()).or(pointer) {
-            if moving {
+            if let Some(i) = on_handle(p).filter(|_| moving) {
+                st.handle = Some((i, slope_of(i)));
+            } else if moving {
                 if let Some(i) = nearest(points, p) {
                     if !st.selected.contains(&i) {
                         if !ctrl {
@@ -213,8 +244,27 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
                     }
                 }
             }
-            st.drag = Some((p, points.to_vec(), st.view));
+            if st.handle.is_none() {
+                st.drag = Some((p, points.to_vec(), st.view));
+            }
         }
+    }
+    // A handle follows the pointer: the slope from the point to it.
+    if let (Some((i, _)), Some(p)) = (st.handle, pointer) {
+        let (c, g) = (points[i], to_graph(p));
+        if (g[0] - c[0]).abs() > 1e-4 {
+            st.handle = Some((i, (g[1] - c[1]) / (g[0] - c[0])));
+        }
+    }
+    if response.drag_stopped() {
+        if let Some((i, s)) = st.handle.take() {
+            let mut hs = handles.clone();
+            hs[i] = Some(s);
+            result = Some((points.to_vec(), flags.clone(), hs));
+        }
+    }
+    if let Some((i, s)) = st.handle {
+        handles[i] = Some(s);
     }
     let mut shown: Vec<[f32; 2]> = points.to_vec();
     if let (Some((from, start_pts, start_view)), Some(p)) = (st.drag.clone(), pointer) {
@@ -260,7 +310,7 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
     if response.drag_stopped() {
         if let Some((from, start_pts, start_view)) = st.drag.take() {
             if moving && shown != start_pts {
-                result = Some((shown.clone(), flags.clone()));
+                result = Some((shown.clone(), flags.clone(), handles.clone()));
             }
             if st.tool == Tool::ZoomRegion {
                 if let Some(p) = pointer {
@@ -280,11 +330,12 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
                     let g = to_graph(p);
                     if g[0] > 0.0 && g[0] < 1.0 {
                         let at = points.iter().position(|q| q[0] > g[0]).unwrap_or(points.len());
-                        let (mut pts, mut fl) = (points.to_vec(), flags.clone());
+                        let (mut pts, mut fl, mut hs) = (points.to_vec(), flags.clone(), handles.clone());
                         pts.insert(at, [g[0], g[1].clamp(0.0, 1.0)]);
                         fl.insert(at, st.tool == Tool::AddBezier);
+                        hs.insert(at, None);
                         st.selected = vec![at];
-                        result = Some((pts, fl));
+                        result = Some((pts, fl, hs));
                     }
                 }
                 _ => match nearest(points, p) {
@@ -315,12 +366,20 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
     let steps = 96;
     let line: Vec<egui::Pos2> = (0..=steps).map(|k| {
         let x = k as f32 / steps as f32;
-        to_screen([x, loom_scene::environment::LensCurves::at_curve(&shown, &flags, x)])
+        to_screen([x, loom_scene::environment::LensCurves::at_curve(&shown, &flags, &handles, x)])
     }).collect();
     painter.add(egui::Shape::line(line, egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(230, 230, 230))));
     for (i, q) in shown.iter().enumerate() {
         let c = to_screen(*q);
         let col = if st.selected.contains(&i) { egui::Color32::WHITE } else { egui::Color32::from_rgb(240, 200, 60) };
+        if flags[i] && st.selected.contains(&i) {
+            // The handles of a selected Bezier point.
+            let ends = handle_ends(i, handles[i].unwrap_or_else(|| auto_slope(&shown, i)));
+            painter.line_segment(ends, egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(120, 200, 255)));
+            for e in ends {
+                painter.circle_stroke(e, POINT / 2.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(120, 200, 255)));
+            }
+        }
         if flags[i] {
             painter.circle_filled(c, POINT / 2.0 + 0.5, col);
         } else {
@@ -340,7 +399,7 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
                 if let Some(i) = sel {
                     let mut pts = points.to_vec();
                     pts[i][0] = h.clamp(points[i - 1][0], points[i + 1][0]);
-                    result = Some((pts, flags.clone()));
+                    result = Some((pts, flags.clone(), handles.clone()));
                 }
             }
         });
@@ -349,12 +408,12 @@ pub fn show_dialog(ui: &mut egui::Ui, id_salt: &str, points: &[[f32; 2]], bezier
                 if let Some(i) = sel {
                     let mut pts = points.to_vec();
                     pts[i][1] = v;
-                    result = Some((pts, flags.clone()));
+                    result = Some((pts, flags.clone(), handles.clone()));
                 }
             }
         });
         tool_button(ui, &mut st, "Pan", Tool::Pan, "Drag to pan the graph");
-        let ys: Vec<f32> = (0..=64).map(|k| loom_scene::environment::LensCurves::at_curve(points, &flags, k as f32 / 64.0)).collect();
+        let ys: Vec<f32> = (0..=64).map(|k| loom_scene::environment::LensCurves::at_curve(points, &flags, &handles, k as f32 / 64.0)).collect();
         let (lo, hi) = ys.iter().fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(*y), b.max(*y)));
         let (lo, hi) = if hi - lo < 0.1 { (lo - 0.05, hi + 0.05) } else { (lo, hi) };
         let pad = |a: f32, b: f32| ((b - a) * 0.05).max(0.01);

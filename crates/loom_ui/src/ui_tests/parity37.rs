@@ -258,3 +258,54 @@ fn collapse_utility_subtracts_from_the_first_picked_object() {
     // B's mesh is local to its pivot at x = 5: A covered the local x < 0 half.
     assert!(xs.iter().all(|x| *x >= -1e-3), "A was cut away from B: {xs:?}");
 }
+
+/// A lens curve dialog's Bezier point shows two handles when selected;
+/// dragging one sets the slope the curve passes through the point with (one
+/// undo step), the other handle staying in line.
+#[test]
+fn lens_curve_bezier_handle_drag_sets_the_slope() {
+    use crate::ui_tests::parity36::{graph_rect, open_radial_falloff, point_on_screen};
+    let mut h = Harness::new();
+    open_radial_falloff(&mut h);
+    let cw = window_rect(&h, egui::Id::new("lens_curve_window"));
+    // Add Point's flyout (the second arrow) > Add Bezier Point, then a click in the graph.
+    let arrows: Vec<egui::Rect> = h.find_all(Role::Button, crate::icons::DOWN).into_iter().filter(|r| cw.contains(r.center())).collect();
+    h.click(arrows.iter().max_by(|a, b| a.left().total_cmp(&b.left())).unwrap().center());
+    h.frames(2);
+    h.click(h.find(Role::Button, "Add Bezier Point").center());
+    h.frames(2);
+    let g = graph_rect(&h, window_rect(&h, egui::Id::new("lens_curve_window")));
+    h.click(g.center());
+    h.frames(2);
+    let curves = |h: &Harness| {
+        let loom_scene::environment::EffectKind::Glow(g) = &h.app.state.scene.environment.effects[0].kind else { panic!("Lens Effects") };
+        g.ring.curves.clone()
+    };
+    assert_eq!(curves(&h).radial_falloff_bezier, vec![false, true, false]);
+    // Back to Move: the selected Bezier point shows its handles (outlined circles).
+    h.click(h.find(Role::Button, "Move").center());
+    h.frames(2);
+    fn handles(s: &egui::Shape, out: &mut Vec<egui::Pos2>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| handles(s, out)),
+            egui::Shape::Circle(c) if c.fill == egui::Color32::TRANSPARENT && c.stroke.color == egui::Color32::from_rgb(120, 200, 255) => out.push(c.center),
+            _ => {}
+        }
+    }
+    let mut ends = Vec::new();
+    h.shapes.iter().for_each(|c| handles(&c.shape, &mut ends));
+    assert_eq!(ends.len(), 2, "two handles: {ends:?}");
+    let p = point_on_screen(&h, window_rect(&h, egui::Id::new("lens_curve_window")));
+    let right = *ends.iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    // The handle rises to level with the point: the curve goes through it flat.
+    h.drag(right, egui::pos2(right.x, p.y));
+    h.frames(2);
+    let c = curves(&h);
+    let s = c.radial_falloff_slopes.get(1).copied().flatten().expect("the point has a handle slope");
+    assert!(s.abs() < 0.05, "flat through the point: {s}");
+    let x = c.radial_falloff[1][0];
+    let near = loom_scene::environment::LensCurves::at_curve(&c.radial_falloff, &c.radial_falloff_bezier, &c.radial_falloff_slopes, x + 0.01);
+    assert!((near - c.radial_falloff[1][1]).abs() < 0.005, "level just past the point: {near}");
+    h.cmd(Command::UndoSceneOperation);
+    assert!(curves(&h).radial_falloff_slopes.iter().all(|s| s.is_none()), "one undo step");
+}

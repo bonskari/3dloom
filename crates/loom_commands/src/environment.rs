@@ -629,7 +629,7 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             commit(state, "Lens Secondary Parameters", e)?;
             Ok(json!({ "index": index }))
         }
-        C::LensElementCurves { index, element, radial_falloff, circular, mix, circular_falloff, radial_size, radial_falloff_bezier, circular_falloff_bezier, radial_size_bezier } => {
+        C::LensElementCurves { index, element, radial_falloff, circular, mix, circular_falloff, radial_size, radial_falloff_bezier, circular_falloff_bezier, radial_size_bezier, radial_falloff_slopes, circular_falloff_slopes, radial_size_slopes } => {
             let EffectKind::Glow(g) = &mut effect_mut(&mut e, index)?.kind else { return Err(not_a(index, "Lens Effects")) };
             let c = match element.to_ascii_lowercase().as_str() {
                 "star" => &mut g.star.curves,
@@ -640,10 +640,10 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
                 "auto" => &mut g.auto_secondary.curves,
                 _ => return Err(format!("unknown lens element {element:?} (Star, Streak, Ray, Ring, Manual, Auto)")),
             };
-            for (name, curve, slot, bezier, flags) in [
-                ("Radial Falloff", radial_falloff, &mut c.radial_falloff, radial_falloff_bezier, &mut c.radial_falloff_bezier),
-                ("Circular Falloff", circular_falloff, &mut c.circular_falloff, circular_falloff_bezier, &mut c.circular_falloff_bezier),
-                ("Radial Size", radial_size, &mut c.radial_size, radial_size_bezier, &mut c.radial_size_bezier),
+            for (name, curve, slot, bezier, flags, slopes, handles) in [
+                ("Radial Falloff", radial_falloff, &mut c.radial_falloff, radial_falloff_bezier, &mut c.radial_falloff_bezier, radial_falloff_slopes, &mut c.radial_falloff_slopes),
+                ("Circular Falloff", circular_falloff, &mut c.circular_falloff, circular_falloff_bezier, &mut c.circular_falloff_bezier, circular_falloff_slopes, &mut c.circular_falloff_slopes),
+                ("Radial Size", radial_size, &mut c.radial_size, radial_size_bezier, &mut c.radial_size_bezier, radial_size_slopes, &mut c.radial_size_slopes),
             ] {
                 if let Some(points) = curve {
                     *slot = lens_curve(name, points)?;
@@ -653,6 +653,13 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
                     Some(b) => *flags = b,
                     // New points without flags: corners, unless the count still matches.
                     None if flags.len() != slot.len() => flags.clear(),
+                    None => {}
+                }
+                match slopes {
+                    Some(s) if s.len() != slot.len() => return Err(format!("{name}: one handle slope (or null) per point ({} points)", slot.len())),
+                    Some(s) if s.iter().flatten().any(|v| !v.is_finite()) => return Err(format!("{name}: handle slopes must be finite")),
+                    Some(s) => *handles = s,
+                    None if handles.len() != slot.len() => handles.clear(),
                     None => {}
                 }
             }

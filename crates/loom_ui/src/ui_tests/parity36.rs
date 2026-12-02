@@ -107,7 +107,7 @@ fn rescale_time_dialog_stretches_the_keys() {
 
 /// Opens Environment and Effects > Lens Effects > Ring Element > the Radial
 /// Color's Falloff Curve (the Radial Falloff dialog).
-fn open_radial_falloff(h: &mut Harness) {
+pub(super) fn open_radial_falloff(h: &mut Harness) {
     h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1400.0));
     h.cmd(Command::AddEffect { kind: "Lens Effects".into(), name: None });
     h.key(egui::Key::Num8);
@@ -138,7 +138,7 @@ fn ring_falloff(h: &Harness) -> (Vec<[f32; 2]>, Vec<bool>) {
 }
 
 /// The curve dialog's graph: the 160 px tall rect drawn in the window.
-fn graph_rect(h: &Harness, win: egui::Rect) -> egui::Rect {
+pub(super) fn graph_rect(h: &Harness, win: egui::Rect) -> egui::Rect {
     fn walk(s: &egui::Shape, win: egui::Rect, out: &mut Vec<egui::Rect>) {
         match s {
             egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, win, out)),
@@ -181,7 +181,7 @@ fn lens_curve_dialog_bezier_point_value_fields_scale_pan_and_delete() {
     let (pts, _) = ring_falloff(&h);
     assert!((pts[1][1] - 0.8).abs() < 1e-4, "{pts:?}");
     // Between Bezier neighbours the curve is no longer straight.
-    let mid = loom_scene::environment::LensCurves::at_curve(&pts, &[false, true, false], pts[1][0] / 2.0);
+    let mid = loom_scene::environment::LensCurves::at_curve(&pts, &[false, true, false], &[], pts[1][0] / 2.0);
     assert!((mid - (1.0 + 0.8) / 2.0).abs() > 1e-3, "smooth through the Bezier point: {mid}");
     // Scale Point: a drag 50 px down halves it.
     h.click(h.find(Role::Button, "Scale Point").center());
@@ -206,7 +206,7 @@ fn lens_curve_dialog_bezier_point_value_fields_scale_pan_and_delete() {
 }
 
 /// The selected (white) point's centre in the curve dialog.
-fn point_on_screen(h: &Harness, win: egui::Rect) -> egui::Pos2 {
+pub(super) fn point_on_screen(h: &Harness, win: egui::Rect) -> egui::Pos2 {
     fn walk(s: &egui::Shape, win: egui::Rect, out: &mut Vec<egui::Pos2>) {
         match s {
             egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, win, out)),
