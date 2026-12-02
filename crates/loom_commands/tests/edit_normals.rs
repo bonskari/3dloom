@@ -97,6 +97,7 @@ fn explicit_normals_survive_edits() {
 
 #[test]
 fn fbx_writes_explicit_normals() {
+    loom_commands::settings::use_test_config_dir();
     let mut s = AppState::new();
     let b = boxed(&mut s);
     execute(&mut s, Command::EditNormalsSelectBy { level: 1 }).unwrap();

@@ -25,6 +25,21 @@ pub fn config_dir() -> Option<PathBuf> {
     Some(base.join("3dloom"))
 }
 
+/// For tests: points the config folder at a fresh folder under the temp
+/// dir, once per test process, so exports (the FBX log) and saved settings
+/// never touch the user's own. Returns that folder.
+#[doc(hidden)]
+pub fn use_test_config_dir() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = std::env::temp_dir().join(format!("loom-test-config-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        std::env::set_var("LOOM_CONFIG_DIR", &d);
+        d
+    })
+    .clone()
+}
+
 pub fn settings_path() -> Option<PathBuf> {
     config_dir().map(|d| d.join("settings.json"))
 }

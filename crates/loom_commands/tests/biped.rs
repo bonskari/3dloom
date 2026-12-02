@@ -283,6 +283,7 @@ fn skin_binds_to_biped_parts() {
 
 #[test]
 fn fbx_export_writes_the_biped_as_a_skeleton_and_reads_back() {
+    loom_commands::settings::use_test_config_dir();
     let d = std::env::temp_dir().join("loom-biped-tests");
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();

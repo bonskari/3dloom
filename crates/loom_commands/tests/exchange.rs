@@ -28,6 +28,7 @@ fn p(path: &Path) -> Option<String> {
 }
 
 fn export(s: &mut AppState, path: &Path) {
+    loom_commands::settings::use_test_config_dir();
     execute(s, Command::ExportFile { path: p(path) }).unwrap();
 }
 

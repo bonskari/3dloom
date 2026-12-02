@@ -361,6 +361,7 @@ fn edit_patch_edits_the_surface_patches() {
 
 #[test]
 fn editable_mesh_and_patch_save_and_export() {
+    loom_commands::settings::use_test_config_dir();
     let dir = std::env::temp_dir().join("loom-mesh-patch-tests");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

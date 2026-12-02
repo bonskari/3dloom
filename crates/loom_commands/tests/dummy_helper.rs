@@ -132,6 +132,7 @@ fn old_files_load_a_dummy_as_the_box() {
 
 #[test]
 fn fbx_export_writes_a_null_with_the_display_type() {
+    loom_commands::settings::use_test_config_dir();
     let mut s = AppState::new();
     let d = dummy(&mut s, 10.0);
     set(&mut s, d, "Display Type", display("Diamond"));

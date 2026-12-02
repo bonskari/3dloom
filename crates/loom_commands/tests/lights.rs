@@ -172,6 +172,7 @@ fn exclusion_and_projector_map_are_undoable_and_survive_save_and_load() {
 
 #[test]
 fn fbx_round_trip_keeps_light_type_colour_cone_decay_and_aim() {
+    loom_commands::settings::use_test_config_dir();
     let mut s = AppState::new();
     let (spot, _) = create(&mut s, LightKind::TargetSpot, [0.0, -100.0, 80.0], [20.0, 0.0, 0.0]);
     set(&mut s, spot, "Color R", 0.5);

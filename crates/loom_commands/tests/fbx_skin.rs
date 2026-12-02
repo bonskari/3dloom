@@ -15,6 +15,7 @@ fn dir(name: &str) -> PathBuf {
 
 #[test]
 fn imports_the_mixamo_rig_with_bones_and_skin_and_exports_it_back() {
+    loom_commands::settings::use_test_config_dir();
     let d = dir("mixamo");
     let mut s = AppState::new();
     execute(&mut s, Command::ImportFile { path: Some(RIG.into()) }).unwrap();
@@ -59,6 +60,7 @@ fn imports_the_mixamo_rig_with_bones_and_skin_and_exports_it_back() {
 
 #[test]
 fn morpher_channels_round_trip_as_blend_shapes() {
+    loom_commands::settings::use_test_config_dir();
     let d = dir("morph");
     let mut s = AppState::new();
     execute(&mut s, Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] }).unwrap();

@@ -16,6 +16,7 @@ fn dir(name: &str) -> PathBuf {
 
 #[test]
 fn mixamo_clip_round_trips() {
+    loom_commands::settings::use_test_config_dir();
     let mut s = AppState::new();
     execute(&mut s, Command::ImportFile { path: Some(RIG.into()) }).unwrap();
     let src = loom_fbx::read(&std::fs::read(RIG).unwrap(), 0.0254).unwrap();
@@ -39,6 +40,7 @@ fn mixamo_clip_round_trips() {
 
 #[test]
 fn keyed_box_exports_and_reimports() {
+    loom_commands::settings::use_test_config_dir();
     let mut s = AppState::new();
     execute(&mut s, Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] }).unwrap();
     execute(&mut s, Command::AutoKeyModeToggle).unwrap();

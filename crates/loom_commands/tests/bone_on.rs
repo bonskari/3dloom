@@ -202,6 +202,7 @@ fn correct_negative_stretch_on_a_non_bone() {
 /// its Bone On parent), and the settings and stretch survive .loom and FBX.
 #[test]
 fn bone_on_objects_drive_ik_and_skin_and_survive_save_and_fbx() {
+    loom_commands::settings::use_test_config_dir();
     let mut s = AppState::new();
     let (a, b) = boxes(&mut s);
     execute(&mut s, Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [40.0, 0.0, 0.0], size: [2.0; 3] }).unwrap();

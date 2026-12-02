@@ -331,6 +331,7 @@ fn layers_toolbar_toggles() {
 
 #[test]
 fn fbx_export_and_import_keep_the_layers() {
+    loom_commands::settings::use_test_config_dir();
     let d = dir("fbx_layers");
     let path = d.join("level.fbx");
     {

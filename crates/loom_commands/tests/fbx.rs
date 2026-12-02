@@ -37,6 +37,7 @@ fn import_fbx_creates_nodes_with_hierarchy_materials_and_one_undo_entry() {
 
 #[test]
 fn export_selected_child_keeps_world_transform() {
+    loom_commands::settings::use_test_config_dir();
     let d = dir("child");
     let mut s = AppState::new();
     let a = boxed(&mut s, 0.0);
@@ -62,6 +63,7 @@ fn export_selected_child_keeps_world_transform() {
 
 #[test]
 fn export_and_import_round_trip_keeps_names_materials_uvs_and_hierarchy() {
+    loom_commands::settings::use_test_config_dir();
     let d = dir("round");
     let mut s = AppState::new();
     let a = boxed(&mut s, 0.0);
@@ -89,6 +91,7 @@ fn export_and_import_round_trip_keeps_names_materials_uvs_and_hierarchy() {
 
 #[test]
 fn obj_still_goes_through_the_obj_path() {
+    loom_commands::settings::use_test_config_dir();
     let d = dir("obj");
     let mut s = AppState::new();
     boxed(&mut s, 0.0);

@@ -106,6 +106,7 @@ fn moving_a_skinned_node_keeps_the_mesh_with_the_bones() {
 /// Findings 5 and 6: an imported skin keeps the file's world bind, exports it back, and new bones bind in world space.
 #[test]
 fn imported_skin_keeps_its_world_bind() {
+    loom_commands::settings::use_test_config_dir();
     let d = dir("bind");
     let bytes = std::fs::read(RIG).unwrap();
     let original = loom_fbx::read(&bytes, 0.0254).unwrap();
@@ -137,6 +138,7 @@ fn imported_skin_keeps_its_world_bind() {
 /// Finding 7: a pivot (object) offset is not applied twice to the exported skin.
 #[test]
 fn exported_skin_with_a_pivot_offset_skins_in_place() {
+    loom_commands::settings::use_test_config_dir();
     let d = dir("offset");
     let mut s = AppState::new();
     execute(&mut s, Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] }).unwrap();
