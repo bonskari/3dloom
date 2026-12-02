@@ -319,12 +319,12 @@ fn preferences_show_vertices_as_dots_and_size() {
         n
     };
     h.frames(2);
-    let at_default = dots(&h, 4.0);
+    let at_default = dots(&h, 5.0);
     assert!(at_default >= 8, "the box's 8 vertices as squares in each view showing them: {at_default}");
     h.cmd(Command::Preferences);
     let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
     h.click(h.text_rect("Viewports", win).unwrap().center());
-    // Size 5: squares twice that.
+    // Size 5: 11-pixel squares.
     h.click(h.spinner_after("Size:").center());
     h.mods = egui::Modifiers::COMMAND;
     h.key(egui::Key::A);
@@ -333,12 +333,53 @@ fn preferences_show_vertices_as_dots_and_size() {
     h.key(egui::Key::Enter);
     h.frames(2);
     assert_eq!(h.app.state.prefs.vertex_size, 5);
-    assert_eq!(dots(&h, 10.0), at_default, "bigger squares");
+    assert_eq!(dots(&h, 11.0), at_default, "bigger squares");
     let other_lines = ticks(&h);
     let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
     h.click(h.text_rect("Show Vertices As Dots", win).expect("the checkbox").center());
     h.frames(2);
     assert!(!h.app.state.prefs.vertex_dots);
-    assert_eq!(dots(&h, 10.0), 0, "no squares");
+    assert_eq!(dots(&h, 11.0), 0, "no squares");
     assert_eq!(ticks(&h) - other_lines, at_default * 2, "a tick mark (two strokes) per vertex");
+}
+
+/// Preferences > Viewports > Handle Size: a selected Bezier spline vertex's
+/// handle squares are 2 × Size + 1 pixels (7 at the default 3); Size 5 makes
+/// them 11, and a drag on the bigger square's edge still takes the handle.
+#[test]
+fn preferences_handle_size_sizes_spline_handles() {
+    let mut h = Harness::new();
+    h.cmd(Command::CreateShape { kind: loom_commands::ShapeKind::Circle, position: [0.0; 3], size: [20.0, 20.0, 0.0] });
+    h.cmd(Command::ConvertToEditableSpline);
+    h.cmd(Command::SelectionMode { mode: loom_commands::SelectionMode::Vertex });
+    h.cmd(Command::SelectAll);
+    let green = egui::Color32::from_rgb(90, 230, 90);
+    let squares = |h: &Harness, side: f32| -> usize {
+        fn walk(s: &egui::Shape, c: egui::Color32, side: f32, n: &mut usize) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, c, side, n)),
+                egui::Shape::Rect(r) if r.fill == c && (r.rect.width() - side).abs() < 0.01 => *n += 1,
+                _ => {}
+            }
+        }
+        let mut n = 0;
+        h.shapes.iter().for_each(|s| walk(&s.shape, green, side, &mut n));
+        n
+    };
+    h.frames(2);
+    let n = squares(&h, 7.0);
+    assert!(n >= 8, "two handles on each of the circle's four vertices: {n}");
+    h.cmd(Command::Preferences);
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
+    h.click(h.text_rect("Viewports", win).unwrap().center());
+    h.click(h.spinner_after("Handle Size:").center());
+    h.mods = egui::Modifiers::COMMAND;
+    h.key(egui::Key::A);
+    h.mods = egui::Modifiers::NONE;
+    h.run(vec![egui::Event::Text("5".into())]);
+    h.key(egui::Key::Enter);
+    h.frames(2);
+    assert_eq!(h.app.state.prefs.handle_size, 5);
+    assert_eq!(squares(&h, 11.0), n);
+    assert_eq!(squares(&h, 7.0), 0);
 }

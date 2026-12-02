@@ -2915,12 +2915,12 @@ fn draw_mode_overlays(
                 continue;
             }
             // Preferences > Viewports: small solid squares of the vertex Size
-            // (twice it in pixels: this build's scale), or tick marks.
+            // (2 × Size + 1 pixels across: this build's scale), or tick marks.
             let size = app.state.prefs.vertex_size.clamp(2, 7) as f32;
             for vertex in mesh.vertices() {
                 if let Some(sp) = project_world_to_screen(vertex.position, view_proj, viewport_rect) {
                     if app.state.prefs.vertex_dots {
-                        painter.rect_filled(egui::Rect::from_center_size(sp, egui::vec2(size * 2.0, size * 2.0)), 0.0, color);
+                        painter.rect_filled(egui::Rect::from_center_size(sp, egui::Vec2::splat(size * 2.0 + 1.0)), 0.0, color);
                     } else {
                         let s = egui::Stroke::new(1.0_f32, color);
                         painter.line_segment([sp - egui::vec2(size, 0.0), sp + egui::vec2(size, 0.0)], s);
@@ -2955,7 +2955,7 @@ fn draw_patch_lattice(painter: &egui::Painter, app: &LoomApp, view_proj: Mat4, v
                 }
             }
             for q in [s[1], s[2]].into_iter().flatten() {
-                painter.rect_filled(egui::Rect::from_center_size(q, egui::vec2(4.0, 4.0)), 0.0, handle.color);
+                painter.rect_filled(egui::Rect::from_center_size(q, egui::Vec2::splat(crate::spline_modes::handle_px(app))), 0.0, handle.color);
             }
         }
     }

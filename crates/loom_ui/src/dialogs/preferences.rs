@@ -247,6 +247,7 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
                         check(ui, app, "Show Vertices As Dots", "Show Vertices As Dots");
                         number(ui, app, "Vertex Size", "Size:", 2.0..=7.0, 0);
                     });
+                    ui.horizontal(|ui| number(ui, app, "Handle Size", "Handle Size:", 2.0..=7.0, 0));
                     ui.horizontal(|ui| number(ui, app, "Grid Nudge Distance", "Grid Nudge Distance:", 0.0..=10_000.0, 3));
                 });
                 ui.group(|ui| {

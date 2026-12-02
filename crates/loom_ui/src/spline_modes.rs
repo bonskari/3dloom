@@ -150,7 +150,7 @@ pub fn draw(painter: &egui::Painter, app: &LoomApp, projection: &Projection) {
                         for h in [knot.pos + knot.in_vec, knot.pos + knot.out_vec] {
                             if let Some(hp) = screen(world.transform_point3(h)) {
                                 painter.line_segment([sp, hp], egui::Stroke::new(1.0_f32, green));
-                                painter.rect_filled(egui::Rect::from_center_size(hp, egui::vec2(7.0, 7.0)), 0.0, green);
+                                painter.rect_filled(egui::Rect::from_center_size(hp, egui::Vec2::splat(handle_px(app))), 0.0, green);
                             }
                         }
                     }
@@ -158,6 +158,12 @@ pub fn draw(painter: &egui::Painter, app: &LoomApp, projection: &Projection) {
             }
         }
     }
+}
+
+/// The side of a spline or patch handle square: Preferences > Viewports >
+/// Handle Size, 2 × Size + 1 pixels (this build's scale).
+pub fn handle_px(app: &LoomApp) -> f32 {
+    app.state.prefs.handle_size.clamp(2, 7) as f32 * 2.0 + 1.0
 }
 
 #[derive(Clone, Copy)]
@@ -187,7 +193,7 @@ pub fn handle_drag(app: &mut LoomApp, ctx: &egui::Context, pointer: &egui::Point
                     continue;
                 }
                 for (side_in, h) in [(true, knot.pos + knot.in_vec), (false, knot.pos + knot.out_vec)] {
-                    if projection.screen(world.transform_point3(h)).is_some_and(|hp| hp.distance(p) <= 6.0) {
+                    if projection.screen(world.transform_point3(h)).is_some_and(|hp| hp.distance(p) <= (handle_px(app) / 2.0 + 2.5).max(6.0)) {
                         hit = Some(HandleDrag { node: nid.0, knot: flat, side_in });
                     }
                 }
