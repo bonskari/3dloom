@@ -192,7 +192,9 @@ fn list_controller_dialog_set_active_cut_paste_and_rename() {
     h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);
     h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE }]);
     h.frames(1);
+    // The menu may open with the entry under the pointer: come at it from the side.
     let at = h.find(Role::Button, "Controller Properties").center();
+    h.run(vec![egui::Event::PointerMoved(at - egui::vec2(20.0, 0.0))]);
     h.run(vec![egui::Event::PointerMoved(at)]);
     h.frames(3);
     let bname = h.app.state.scene.node(id).unwrap().name.clone();
@@ -457,7 +459,7 @@ fn configure_modifier_sets_drag_a_modifier_onto_a_button() {
     h.frames(2);
     assert_eq!(h.app.state.modifier_set, ["XForm", "Normal", "Smooth", "Poly Select"]);
     let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Configure Modifier Sets"))).expect("the dialog");
-    let bend = h.text_rects("Bend").into_iter().find(|r| win.contains_rect(*r)).expect("Bend in the Modifiers list");
+    let bend = h.text_rects("Bend").into_iter().find(|r| win.contains_rect(*r)).unwrap_or_else(|| panic!("Bend in the Modifiers list: {:?} in {win:?}", h.text_rects("Bend")));
     let smooth = h.text_rects("Smooth").into_iter().find(|r| win.contains_rect(*r) && r.min.x > bend.max.x).expect("the Smooth button");
     h.drag(bend.center(), smooth.center());
     h.frames(2);
