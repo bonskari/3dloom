@@ -93,7 +93,8 @@ fn rescale_time_dialog_stretches_the_keys() {
     h.frames(2);
     let win = window_rect(&h, egui::Id::new("Re-scale Time"));
     assert!(h.text_rect("Start: 0    End: 100    Length: 100", win).is_some(), "the current segment");
-    type_into(&mut h, h.spinner_after("Length:"), "200");
+    let length = h.spinner_after("Length:");
+    type_into(&mut h, length, "200");
     let win = window_rect(&h, egui::Id::new("Re-scale Time"));
     click_text(&mut h, "OK", win, 0.0);
     h.frames(2);
