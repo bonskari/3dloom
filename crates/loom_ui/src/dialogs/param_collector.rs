@@ -307,7 +307,7 @@ fn toolbar(ui: &mut egui::Ui, app: &mut LoomApp, f: &mut Form) {
 
 /// Red brackets at the corners of a value keyed at this frame.
 fn key_brackets(ui: &egui::Ui, r: egui::Rect) {
-    let s = egui::Stroke::new(1.5, egui::Color32::from_rgb(220, 40, 40));
+    let s = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(220, 40, 40));
     let l = 4.0;
     let p = ui.painter();
     for (c, dx, dy) in [(r.left_top(), l, l), (r.right_top(), -l, l), (r.left_bottom(), l, -l), (r.right_bottom(), -l, -l)] {

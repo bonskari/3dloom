@@ -38,7 +38,9 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
     }
     let undo_cmd = undo_cmd || matches!(cmd, Command::OpenFile { .. } | Command::ResetFile | Command::Fetch);
     let sel_before = (outer && !undo_cmd).then(|| crate::sel_undo::snap(state));
+    state.sync_pick_order();
     let r = execute_inner(state, cmd);
+    state.sync_pick_order();
     crate::sel_undo::leave(state);
     // Axis constraints are kept separately at object and sub-object level.
     let sub = state.selection_mode != SelectionMode::Object;
@@ -3956,10 +3958,10 @@ fn toggle_pick_mode(state: &mut AppState, mode: PickMode) -> Result<Value, Strin
 /// Utilities > Collapse > Collapse Selected (see the command's text).
 fn collapse_selected(state: &mut AppState, output: u32, collapse_to: u32, boolean: u32) -> Result<Value, String> {
     use Command as C;
+    // In pick order: Boolean subtracts the later picks from the first.
     let ids: Vec<NodeId> = state
-        .selection
-        .iter()
-        .copied()
+        .picked()
+        .into_iter()
         .filter(|id| state.scene.node(*id).is_some_and(|n| !n.object.is_helper() && !matches!(n.object, ObjectKind::Camera { .. } | ObjectKind::Light(_) | ObjectKind::Group { .. })))
         .collect();
     if ids.is_empty() {

@@ -2014,6 +2014,9 @@ pub struct AppState {
     pub(crate) pivot_cache: std::cell::Cell<Option<Vec3>>,
     pub undo: UndoStack,
     pub selection: BTreeSet<NodeId>,
+    /// The selection in the order it was picked (Collapse's Boolean takes
+    /// the first picked object as the one the others are subtracted from).
+    pub pick_order: Vec<NodeId>,
     pub sub_selection: SubSelection,
     /// Editable Mesh / Editable Patch settings and level flags.
     pub mesh_patch: MeshPatchSettings,
@@ -2550,11 +2553,29 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// Keeps `pick_order` in step with the selection: deselected objects
+    /// leave it, newly selected ones join at the end.
+    pub fn sync_pick_order(&mut self) {
+        let sel = &self.selection;
+        self.pick_order.retain(|id| sel.contains(id));
+        let have: std::collections::HashSet<NodeId> = self.pick_order.iter().copied().collect();
+        self.pick_order.extend(sel.iter().copied().filter(|id| !have.contains(id)));
+    }
+
+    /// The selection in pick order.
+    pub fn picked(&self) -> Vec<NodeId> {
+        let mut v: Vec<NodeId> = self.pick_order.iter().copied().filter(|id| self.selection.contains(id)).collect();
+        let have: std::collections::HashSet<NodeId> = v.iter().copied().collect();
+        v.extend(self.selection.iter().copied().filter(|id| !have.contains(id)));
+        v
+    }
+
     pub fn new() -> Self {
         Self {
             scene: Scene::new(),
             undo: UndoStack::new(100),
             selection: BTreeSet::new(),
+            pick_order: Vec::new(),
             sub_selection: SubSelection::default(),
             mesh_patch: MeshPatchSettings::default(),
             sel_history: Default::default(),

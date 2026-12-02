@@ -201,3 +201,20 @@ fn collector_track_bar_keys() {
     execute(&mut s, Command::CollectorTrackBarKeys { option: "isolate_selected".into(), on: true }).unwrap();
     assert_eq!(loom_commands::anim_cmds::selection_key_times(&s), [30.0], "only Y's keys");
 }
+
+/// The selection keeps its pick order: Collapse with Boolean Subtraction
+/// subtracts the later picks from the first, whatever their creation order.
+#[test]
+fn collapse_boolean_follows_the_pick_order() {
+    let mut s = AppState::new();
+    execute(&mut s, Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] }).unwrap();
+    let a = *s.selection.iter().next().unwrap();
+    execute(&mut s, Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [5.0, 0.0, 0.0], size: [10.0; 3] }).unwrap();
+    let b = *s.selection.iter().next().unwrap();
+    execute(&mut s, Command::SelectNodes { ids: vec![b.0], op: loom_commands::SelectOp::Replace }).unwrap();
+    execute(&mut s, Command::SelectNodes { ids: vec![a.0], op: loom_commands::SelectOp::Add }).unwrap();
+    assert_eq!(s.picked(), [b, a]);
+    let r = execute(&mut s, Command::CollapseSelected { output: 1, collapse_to: 2, boolean: 2 }).unwrap();
+    assert_eq!(r["ids"], serde_json::json!([b.0]), "B is kept");
+    assert!(s.scene.node(a).is_none());
+}

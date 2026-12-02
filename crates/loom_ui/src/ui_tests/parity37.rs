@@ -93,10 +93,12 @@ fn parameter_collector_multiple_edits_and_relative() {
     let a = sphere(&mut h, 0.0);
     open_collector(&mut h);
     pc_button(&mut h, "Add to New Rollout");
-    pick(&mut h, &h.app.state.scene.node(a).unwrap().name.clone(), &["Position X"]);
+    let name = h.app.state.scene.node(a).unwrap().name.clone();
+    pick(&mut h, &name, &["Position X"]);
     assert!(h.text_rect("> Parameters 1 <", pc(&h)).is_some(), "a new, selected rollout");
     pc_button(&mut h, "Add to Selected Rollout");
-    pick(&mut h, &h.app.state.scene.node(a).unwrap().name.clone(), &["Position Y", "Position Z"]);
+    let name = h.app.state.scene.node(a).unwrap().name.clone();
+    pick(&mut h, &name, &["Position Y", "Position Z"]);
     let c = h.app.state.scene.collector.current().unwrap();
     assert_eq!(c.rollouts[0].params.iter().map(|p| p.param.as_str()).collect::<Vec<_>>(), ["Position X", "Position Y", "Position Z"]);
     for p in ["Position X", "Position Y", "Position Z"] {
@@ -133,7 +135,8 @@ fn parameter_collector_menus_and_rollouts() {
     let a = sphere(&mut h, 0.0);
     open_collector(&mut h);
     pc_button(&mut h, "Add to New Rollout");
-    pick(&mut h, &h.app.state.scene.node(a).unwrap().name.clone(), &["Position X"]);
+    let name = h.app.state.scene.node(a).unwrap().name.clone();
+    pick(&mut h, &name, &["Position X"]);
     pc_menu(&mut h, "Rollout", "New Rollout");
     let names = |h: &Harness| h.app.state.scene.collector.current().unwrap().rollouts.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&h), ["Parameters 1", "Parameters 2"]);
@@ -216,4 +219,39 @@ fn parameter_collector_put_and_get_from_object() {
     let c = h.app.state.scene.collector.current().unwrap();
     assert_eq!(c.rollouts[0].params[0].param, "Position X");
     assert!(h.text_rect("Position X", pc(&h)).is_some(), "shown again");
+}
+
+/// Utilities > Collapse with Boolean Subtraction takes the objects in pick
+/// order: the box clicked first keeps its place and loses what the box
+/// Ctrl+clicked after it covers.
+#[test]
+fn collapse_utility_subtracts_from_the_first_picked_object() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1600.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    let a = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [5.0, 0.0, 0.0], size: [10.0; 3] });
+    let b = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::SelectNodes { ids: vec![], op: loom_commands::SelectOp::Replace });
+    framed(&mut h);
+    // B first (its top face beyond A), then A with Ctrl.
+    h.click(h.screen_of(Vec3::new(8.5, 3.0, 10.0)));
+    assert_eq!(h.app.state.selection.iter().copied().collect::<Vec<_>>(), vec![b], "the click picks B");
+    h.mods = egui::Modifiers::CTRL;
+    h.click(h.screen_of(Vec3::new(-3.5, 3.0, 10.0)));
+    h.mods = egui::Modifiers::NONE;
+    assert_eq!(h.app.state.selection.len(), 2, "Ctrl adds A");
+    h.app.panel_tab = crate::Tab::Utilities;
+    h.frames(2);
+    h.click_widget("Collapse");
+    h.frames(2);
+    h.click(h.find(Role::RadioButton, "Boolean").center());
+    h.click(h.find(Role::RadioButton, "Subtraction").center());
+    h.click(h.find(Role::Button, "Collapse Selected").center());
+    h.frames(2);
+    assert!(h.app.state.scene.node(a).is_none(), "A went into B");
+    let n = h.app.state.scene.node(b).expect("B is the result");
+    let xs: Vec<f32> = n.object.mesh().vertices().iter().map(|v| v.position.x).collect();
+    // B's mesh is local to its pivot at x = 5: A covered the local x < 0 half.
+    assert!(xs.iter().all(|x| *x >= -1e-3), "A was cut away from B: {xs:?}");
 }
