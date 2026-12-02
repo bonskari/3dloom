@@ -259,7 +259,8 @@ impl<N: Numeric> egui::Widget for Spin<'_, N> {
             let value = self.value;
             let mut r = field(ui, id, &mut *value, lo, hi, speed, self.min_decimals, self.max_decimals, self.prefix, self.suffix, self.formatter, self.parser);
             if r.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::N)) {
-                ui.ctx().data_mut(|d| d.insert_temp(evaluator_id(), Evaluator { target: id, text: String::new(), fresh: true, pass: ui.ctx().cumulative_pass_nr() }));
+                let pass = ui.ctx().cumulative_pass_nr();
+                ui.ctx().data_mut(|d| d.insert_temp(evaluator_id(), Evaluator { target: id, text: String::new(), fresh: true, pass }));
             }
             if let Some(p) = evaluator(ui.ctx(), id) {
                 let p = p.clamp(lo, hi);

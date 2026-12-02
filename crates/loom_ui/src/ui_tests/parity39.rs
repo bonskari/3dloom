@@ -175,7 +175,7 @@ fn list_controller_dialog_set_active_cut_paste_and_rename() {
     let mut h = Harness::new();
     h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
     h.app.state.prefs.auto_key_default_frame = false;
-    let (y, x) = super::track_bar::keyed(&mut h, &[10]);
+    super::track_bar::keyed(&mut h, &[10]);
     let id = *h.app.state.selection.iter().next().unwrap();
     h.cmd(Command::AssignController { id: id.0, track: "Position".into(), controller: "Position List".into() });
     h.cmd(Command::ListAddController { id: id.0, track: "Position".into(), controller: "Bezier Position".into() });
@@ -186,19 +186,8 @@ fn list_controller_dialog_set_active_cut_paste_and_rename() {
     let names = |h: &Harness| -> Vec<String> { items(h).iter().map(|i| i["name"].as_str().unwrap().to_owned()).collect() };
     let first = names(&h)[0].clone();
     assert_eq!(names(&h), [first.as_str(), "Bezier Position"]);
-    // Track bar right-click > Controller Properties > the List.
-    let p = egui::pos2(x(40.0), y);
-    h.run(vec![egui::Event::PointerMoved(p)]);
-    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE }]);
-    h.run(vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE }]);
-    h.frames(1);
-    // The menu may open with the entry under the pointer: come at it from the side.
-    let at = h.find(Role::Button, "Controller Properties").center();
-    h.run(vec![egui::Event::PointerMoved(at - egui::vec2(20.0, 0.0))]);
-    h.run(vec![egui::Event::PointerMoved(at)]);
-    h.frames(3);
-    let bname = h.app.state.scene.node(id).unwrap().name.clone();
-    h.click(h.find(Role::Button, &format!("{bname}: Position (Position List)")).center());
+    // Controller Properties of the List (the track bar's menu route is in track_bar.rs).
+    h.cmd(Command::ControllerProperties { id: id.0, track: "Position".into() });
     h.frames(2);
     assert_eq!(h.app.state.dialog, Some(loom_commands::Dialog::ListController));
     let top = |h: &Harness, t: &str| h.text_rects(t)[0].center();
