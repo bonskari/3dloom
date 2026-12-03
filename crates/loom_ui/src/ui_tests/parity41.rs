@@ -235,8 +235,10 @@ fn preferences_reload_textures_on_change() {
     write([0, 255, 0], 3_000_000);
     h.frames(40);
     assert_eq!(h.app.state.bitmap_generation, generation, "not reloaded");
-    let c = colour(&mut h);
-    assert!(c[2] > 0.9 && c[1] < 0.1, "still blue: {c:?}");
+    // The file's date is not looked at (the colour itself can be dropped
+    // from the cache by a viewport that does not show this map).
+    let seen = h.app.bitmap_dates.get(&file.to_string_lossy().into_owned()).copied().flatten();
+    assert_eq!(seen, Some(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(2_000_000)), "the date seen before it was turned off");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

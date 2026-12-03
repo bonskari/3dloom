@@ -55,7 +55,9 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
     let gamma_was: loom_scene::render::GammaSettings = ctx.data_mut(|d| d.get_temp_mut_or_insert_with(gamma_id, || app.state.scene.render.gamma.clone()).clone());
     let mut done = false;
     egui::Window::new("Preference Settings").open(open).resizable(false).default_width(560.0).show(ctx, |ui| {
-        ui.horizontal(|ui| {
+        // Nine tabs: they wrap to a second row rather than widen the dialog.
+        ui.set_max_width(560.0);
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut tab, Tab::General, "General");
             ui.selectable_value(&mut tab, Tab::Viewports, "Viewports");
             ui.selectable_value(&mut tab, Tab::Gizmos, "Gizmos");
