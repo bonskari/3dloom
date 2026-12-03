@@ -59,13 +59,15 @@ fn preferences_gamma_and_lut_display_gamma() {
     h.frames(2);
     assert!(h.app.state.scene.render.gamma.enabled);
     assert_eq!(h.app.state.scene.render.gamma.display_power(), None, "2.2: shown as drawn");
-    type_into(&mut h, h.spinner_after("Gamma:"), "1");
+    let r = h.spinner_after("Gamma:");
+    type_into(&mut h, r, "1");
     assert!((h.app.state.scene.render.gamma.display - 1.0).abs() < 1e-4);
     let p = h.app.state.scene.render.gamma.display_power().expect("a display gamma applies");
     assert!((p - 2.2).abs() < 1e-4, "the viewports' power: {p}");
     h.frames(2);
     assert_eq!(uploaded_first_pixel(&h, tex), Some(egui::Color32::from_gray(56)), "mid grey shown for a gamma of 1.0");
-    type_into(&mut h, h.spinner_after("Output Gamma:"), "1.8");
+    let r = h.spinner_after("Output Gamma:");
+    type_into(&mut h, r, "1.8");
     assert!((h.app.state.scene.render.gamma.output - 1.8).abs() < 1e-4);
     assert_eq!(h.app.state.scene.render.gamma.output_gamma(), Some(1.8), "saved renders use it");
     h.click(h.find(Role::Button, "Cancel").center());
@@ -83,7 +85,8 @@ fn preferences_gamma_affect_color_selectors_and_material_editor() {
     h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
     prefs_tab(&mut h, "Gamma and LUT");
     h.click(h.find(Role::CheckBox, "Enable Gamma/LUT Correction").center());
-    type_into(&mut h, h.spinner_after("Gamma:"), "1");
+    let r = h.spinner_after("Gamma:");
+    type_into(&mut h, r, "1");
     assert_eq!(crate::color_selector::shown(&h.ctx, [128; 3]), egui::Color32::from_gray(128), "the swatches are not changed by default");
     h.click(h.find(Role::CheckBox, "Affect Color Selectors").center());
     h.frames(2);
