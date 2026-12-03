@@ -395,7 +395,7 @@ pub fn list_entry_tracks(node: &Node, t: &TrackPath, reach: crate::param::ListRe
         if reach.active_only && i != active {
             continue;
         }
-        let name = it["name"].as_str().unwrap_or_default();
+        let name = it["name"].as_str().map(str::to_owned).unwrap_or_else(|| controller_name_json(&it["controller"], Role::of(t)));
         out.push(TrackPath { node: t.node, owner: t.owner, pointer: format!("{}#{i}", t.pointer), name: format!("{} / {name}", t.name), ty: t.ty });
         if !reach.hide_weights {
             out.push(TrackPath { node: t.node, owner: t.owner, pointer: format!("{}#{i}/weight", t.pointer), name: format!("{} / {name} Weight", t.name), ty: ParamType::F32 });
@@ -553,7 +553,15 @@ pub enum Role {
 
 impl Role {
     pub fn of(t: &TrackPath) -> Role {
-        match (t.owner, t.pointer.as_str(), t.ty) {
+        // A List entry has its List's role; an entry's weight is a float.
+        let (pointer, weight) = match split_entry(t) {
+            Some((base, _, weight)) => (base.pointer, weight),
+            None => (t.pointer.clone(), false),
+        };
+        if weight {
+            return Role::Float;
+        }
+        match (t.owner, pointer.as_str(), t.ty) {
             (TrackOwner::Visibility, _, _) => Role::Float,
             (TrackOwner::Transform, "/position", _) => Role::Position,
             (TrackOwner::Transform, "/rotation", _) => Role::Rotation,

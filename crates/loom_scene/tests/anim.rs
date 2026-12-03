@@ -230,3 +230,13 @@ fn list_average_weights_and_pose_to_pose() {
     let back: Param<f32> = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
     assert_eq!(back, p);
 }
+
+/// A List entry's track has its List's role; the entry's weight is a float.
+#[test]
+fn list_entry_tracks_have_their_lists_role() {
+    use loom_scene::tracks::{Role, TrackOwner, TrackPath};
+    let t = |pointer: &str, ty| TrackPath { node: loom_scene::NodeId(1), owner: TrackOwner::Transform, pointer: pointer.into(), name: String::new(), ty };
+    assert_eq!(Role::of(&t("/position#1", loom_scene::param::ParamType::Vec3)), Role::Position);
+    assert_eq!(Role::of(&t("/rotation#0", loom_scene::param::ParamType::Vec3)), Role::Rotation);
+    assert_eq!(Role::of(&t("/position#1/weight", loom_scene::param::ParamType::F32)), Role::Float);
+}
