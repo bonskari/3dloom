@@ -32,7 +32,8 @@ struct EnvPass {
     dof: vec4<f32>,
     // x: horizontal, y: vertical focal loss in pixels.
     dof_loss: vec4<f32>,
-    // x: exposure multiplier, y: contrast, z: 1 = grade here.
+    // x: exposure multiplier, y: contrast, z: 1 = grade here, w: Display
+    // Gamma power (0: none).
     grade: vec4<f32>,
     // Volume Light (omni / spot): position + kind (0 none, 1 omni, 2 spot),
     // direction + cos(falloff / 2), in-scattering colour + cos(hotspot / 2),
@@ -577,6 +578,11 @@ fn environment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             let u = c.rgb / cover;
             c = vec4(max(0.5 + (u - 0.5) * env.grade.y, vec3(0.0)) * cover * env.grade.x, c.a);
         }
+    }
+    if env.grade.w > 0.0 && c.a > 0.0 {
+        // Display Gamma on the unpremultiplied colour.
+        let u = max(c.rgb / c.a, vec3(0.0));
+        c = vec4(pow(u, vec3(env.grade.w)) * c.a, c.a);
     }
     return c;
 }

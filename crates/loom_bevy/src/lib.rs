@@ -913,17 +913,11 @@ impl BevyRenderer {
         // A viewport shows the exposure control only when its view asks.
         let viewport = !render && slot != METER_SLOT;
         let exposure = env.exposure.as_ref().filter(|_| !viewport || view.exposure);
-        let (mut tonemapping, mut grading, mut hdr) = if slot == METER_SLOT {
+        let (mut tonemapping, grading, mut hdr) = if slot == METER_SLOT {
             (Tonemapping::None, ColorGrading { global: ColorGradingGlobal { exposure: -METER_STOPS, ..Default::default() }, ..Default::default() }, false)
         } else {
             exposure_components(exposure, metered)
         };
-        if viewport && self.display_power != 1.0 {
-            // Graded in linear light: out = in ^ (1 / gamma).
-            for s in [&mut grading.shadows, &mut grading.midtones, &mut grading.highlights] {
-                s.gamma /= self.display_power;
-            }
-        }
         if render {
             if let Some(r) = self.render.as_ref() {
                 if env.exposure.is_none() {
@@ -947,6 +941,10 @@ impl BevyRenderer {
         if let (true, Tonemapping::None, Some(x)) = (hdr, tonemapping, exposure) {
             let stops = x.stops() + if x.meters() { metered } else { 0.0 };
             uniform.grade = bevy::math::Vec4::new(2f32.powf(stops), x.contrast / 50.0, 1.0, 0.0);
+        }
+        // Display Gamma: the pass raises the viewport's colours to the power.
+        if viewport && self.display_power != 1.0 {
+            uniform.grade.w = self.display_power;
         }
         let map = (render && env.map.is_some()).then(|| self.env_map.clone()).flatten();
         let volumetric = !env.volume_lights.is_empty() && !self.volumes.is_empty();

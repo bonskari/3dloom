@@ -58,7 +58,8 @@ mod uniform {
         pub dof: Vec4,
         pub dof_loss: Vec4,
         /// x: exposure multiplier, y: contrast, z: 1 = applied here (HDR views
-        /// without a tonemapping curve, which Bevy leaves ungraded).
+        /// without a tonemapping curve, which Bevy leaves ungraded); w: the
+        /// Display Gamma power the shown colours are raised to (0: none).
         pub grade: Vec4,
         /// Volume Light of omni and spot lights, marched here: position and
         /// kind (w: 0 none, 1 omni, 2 spot), direction and the cosine of
@@ -83,7 +84,7 @@ mod uniform {
 
 impl EnvUniform {
     fn environment(&self) -> bool {
-        self.background.w > 0.5 || self.fog_color.iter().any(|c| c.w > 0.5) || self.grade.z > 0.5 || self.vlight_pos.iter().any(|p| p.w > 0.5)
+        self.background.w > 0.5 || self.fog_color.iter().any(|c| c.w > 0.5) || self.grade.z > 0.5 || self.grade.w > 0.0 || self.vlight_pos.iter().any(|p| p.w > 0.5)
     }
 
     fn depth_of_field(&self) -> bool {
