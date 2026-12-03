@@ -136,12 +136,11 @@ fn preferences_environment_background_filter_and_low_res() {
     let map = loom_scene::render::numbered_path(&path, 0);
     assert!(std::path::Path::new(&map).exists(), "the preview wrote {map}");
     h.cmd(Command::EnvironmentSettings { background: None, map: Some(map.clone()), use_map: Some(true), mapping: None, tint: None, level: None, ambient: None });
-    h.cmd(Command::SetViewportBackground { path: None, use_environment: Some(true), aspect: None, lock: None, display: Some(true), all_views: Some(true) });
     let uploads = |h: &Harness, from: usize| -> Vec<([usize; 2], egui::TextureOptions)> {
         h.textures[from..].iter().filter(|(_, d)| d.pos.is_none()).map(|(_, d)| (d.image.size(), d.options)).collect()
     };
     let n0 = h.textures.len();
-    h.frames(2);
+    h.cmd(Command::SetViewportBackground { path: None, use_environment: Some(true), aspect: None, lock: None, display: Some(true), all_views: Some(true) });
     let up = uploads(&h, n0);
     assert!(up.contains(&([32, 32], egui::TextureOptions::NEAREST)), "half size, unfiltered: {up:?}");
     let win = viewport_prefs(&mut h);
@@ -279,8 +278,7 @@ fn walkthrough_invert_lock_horizontal_and_rotation_sensitivity_keys() {
 #[test]
 fn track_bar_key_menus_list_list_entry_keys() {
     let mut h = Harness::new();
-    h.app.state.prefs.auto_key_default_frame = false;
-    let (y, x) = super::track_bar::keyed(&mut h, &[10]);
+    let (y, x) = super::track_bar::keyed(&mut h, &[10, 20]);
     let id = *h.app.state.selection.iter().next().unwrap();
     h.cmd(Command::AssignController { id: id.0, track: "Position".into(), controller: "Position List".into() });
     h.cmd(Command::ListAddController { id: id.0, track: "Position".into(), controller: "Bezier Position".into() });
