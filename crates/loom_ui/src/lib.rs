@@ -573,9 +573,10 @@ impl LoomApp {
         for path in paths {
             let file = self.state.paths.resolve_bitmap(&path).unwrap_or_else(|| std::path::PathBuf::from(&path));
             let date = std::fs::metadata(file).and_then(|m| m.modified()).ok();
-            match self.bitmap_dates.insert(path, date) {
-                Some(was) if was != date => changed = true,
-                _ => {}
+            if self.bitmap_dates.insert(path.clone(), date).is_some_and(|was| was != date) {
+                // Read again at its next use, whether or not a viewport rebuilds.
+                self.bitmap_cache.remove(&path);
+                changed = true;
             }
         }
         if changed {

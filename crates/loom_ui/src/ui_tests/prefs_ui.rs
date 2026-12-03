@@ -294,7 +294,8 @@ fn animation_key_bracket_display_and_controller_defaults() {
     h.click(h.text_rect("TCB", cd).expect("the TCB entry").center());
     h.click(h.find(Role::Button, "Set").center());
     let ed = window(&h, "TCB Default Key Settings");
-    let tension = h.widgets.iter().filter(|(r, _, w)| *r == Role::SpinButton && ed.contains(w.center())).min_by(|a, b| a.2.min.y.total_cmp(&b.2.min.y)).map(|w| w.2).expect("the Tension spinner");
+    let tension = h.spinner_after("Tension:");
+    assert!(ed.contains(tension.center()), "the Tension spinner");
     h.click(egui::pos2(tension.max.x + crate::spinner::ARROW_WIDTH / 2.0, tension.center().y - tension.height() / 4.0));
     let ok = h.find_all(Role::Button, "OK").into_iter().find(|r| ed.contains(r.center())).expect("OK");
     h.click(ok.center());

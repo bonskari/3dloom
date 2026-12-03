@@ -177,12 +177,17 @@ fn utilities_named_button_sets() {
     h.click(h.text_rect("OK", rect(&h)).unwrap().center());
     // The panel's Sets list goes back to Default and again to the saved set.
     let sets = h.find_all(Role::Label, "Sets:")[0];
-    h.click(right_of(&h, Role::ComboBox, sets).center());
-    h.click(h.find(Role::Button, "Default").center());
+    // An entry of the open list, below the combo box (the menu bar has a Rendering menu too).
+    let pick = |h: &mut Harness, entry: &str| {
+        let combo = right_of(h, Role::ComboBox, sets);
+        h.click(combo.center());
+        let item = h.find_all(Role::Button, entry).into_iter().find(|r| r.min.y >= combo.max.y - 1.0 && (r.min.x - combo.min.x).abs() < 40.0).unwrap_or_else(|| panic!("{entry} in the Sets list"));
+        h.click(item.center());
+    };
+    pick(&mut h, "Default");
     assert_eq!(h.app.state.utility_set, "Default");
     assert_eq!(h.app.state.utility_buttons, loom_commands::state::default_utility_buttons());
-    h.click(right_of(&h, Role::ComboBox, sets).center());
-    h.click(h.find(Role::Button, "Rendering").center());
+    pick(&mut h, "Rendering");
     assert_eq!(h.app.state.utility_buttons, saved.buttons);
     // Delete it in the dialog: the panel is back on Default.
     h.click(h.find(Role::Button, "Configure Button Sets").center());
