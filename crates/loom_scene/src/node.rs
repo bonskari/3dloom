@@ -2370,6 +2370,10 @@ pub struct ContainerInfo {
     /// box takes in its contents, not only the helper.
     #[serde(default)]
     pub expand_bounding_box: bool,
+    /// Contents > Override Object Properties: the objects in the container
+    /// show, hide and render as the container helper's properties say.
+    #[serde(default)]
+    pub override_properties: bool,
 }
 
 impl ContainerInfo {

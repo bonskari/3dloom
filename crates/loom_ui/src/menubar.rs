@@ -497,6 +497,20 @@ fn containers_menu(ui: &mut egui::Ui, app: &mut LoomApp) {
             }
             ui.close_menu();
         }
+        // Reload: back to the most recently saved definition.
+        if ui.add_enabled(loaded && info.as_ref().is_some_and(|c| !c.path.is_empty()), egui::Button::new("Reload Container")).clicked() {
+            if let Err(e) = app.dispatch(Command::ReloadContainer { id: id.map(|c| c.0) }) {
+                app.last_error = Some(format!("Reload Container: {e}"));
+            }
+            ui.close_menu();
+        }
+        ui.separator();
+        // Override Object Properties: a toggle, shown selected while on.
+        let over = info.as_ref().is_some_and(|c| c.override_properties);
+        if ui.add_enabled(info.is_some(), egui::Button::new("Override Object Properties").selected(over)).clicked() {
+            let _ = app.dispatch(Command::SetContainerOverrideProperties { id: id.map(|c| c.0), on: !over });
+            ui.close_menu();
+        }
     });
 }
 

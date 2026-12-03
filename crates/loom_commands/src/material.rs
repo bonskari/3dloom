@@ -56,6 +56,7 @@ pub fn handles(c: &C) -> bool {
             | C::DropBitmap { .. }
             | C::SetMaterialEditorOption { .. }
             | C::SetSampleType { .. }
+            | C::SetMaterialEditorLightColor { .. }
             | C::PickMaterialFromObject
             | C::MaterialMapNavigator
             | C::MakeMaterialCopy
@@ -1466,6 +1467,10 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
                 None => state.scene.material_editor.options.set(&name, value)?,
             }
             Ok(json!({ "option": name, "value": value }))
+        }
+        C::SetMaterialEditorLightColor { which, rgb } => {
+            state.scene.material_editor.options.set_color(&which, rgb)?;
+            Ok(json!({ "light": which, "rgb": rgb }))
         }
         C::SetSampleType { kind } => {
             let t = match kind.as_str() {

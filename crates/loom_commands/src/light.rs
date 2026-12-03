@@ -434,6 +434,20 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             let (beam, field) = web.beam_field();
             Ok(json!({ "file": path, "peak_candela": web.peak, "lumens": web.peak * web.solid_angle, "beam": beam, "field": field }))
         }
+        Command::LightBitmapFit { id, path } => {
+            let node = state.scene.node(NodeId(id)).ok_or_else(|| missing(NodeId(id)))?;
+            let mut object = node.object.clone();
+            let ObjectKind::Light(l) = &mut object else { return Err(format!("{} is not a light", node.name)) };
+            if !l.rectangle.get() {
+                return Err("Bitmap Fit: the light's cone is not a rectangle".into());
+            }
+            let (w, h) = image::image_dimensions(&path).map_err(|e| format!("{path}: {e}"))?;
+            l.set_parameter("Aspect", w as f64 / h.max(1) as f64)?;
+            let aspect = l.aspect.get();
+            let before = Box::new(node.object.clone());
+            commit(state, "Bitmap Fit", Change::ReplaceObject { id: NodeId(id), before, after: Box::new(object) })?;
+            Ok(json!({ "aspect": aspect }))
+        }
         Command::CreateSunlight { daylight, position, radius, orbital_scale } => create_sun_system(state, daylight, Vec3::from(position), radius, orbital_scale),
         Command::SunlightParameters { id, location, latitude, longitude, time_zone, year, month, day, hour, minute, dst, north, orbital_scale } => set_sunlight(
             state,

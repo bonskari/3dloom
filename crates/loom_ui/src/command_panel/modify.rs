@@ -651,7 +651,9 @@ fn custom_attributes_and_container_rollouts(ui: &mut egui::Ui, app: &mut LoomApp
                 if ui.add_enabled(!c.unloaded, egui::Button::new("Unload")).clicked() {
                     let _ = app.dispatch(Command::UnloadContainer { id: Some(id.0) });
                 }
-                if ui.add_enabled(c.unloaded, egui::Button::new("Reload")).clicked() {
+                // Reload: an unloaded container's contents back, a loaded one
+                // back to its most recently saved definition.
+                if ui.add_enabled(c.unloaded || !c.path.is_empty(), egui::Button::new("Reload")).clicked() {
                     let _ = app.dispatch(Command::ReloadContainer { id: Some(id.0) });
                 }
             });
@@ -682,6 +684,11 @@ fn custom_attributes_and_container_rollouts(ui: &mut egui::Ui, app: &mut LoomApp
                         let _ = app.dispatch(Command::SetParameter { id: id.0, name: "Size".into(), value: v as f64 });
                     }
                 });
+            }
+            ui.label(egui::RichText::new("Contents").strong());
+            let mut over = c.override_properties;
+            if ui.checkbox(&mut over, "Override Obj Properties").changed() {
+                let _ = app.dispatch(Command::SetContainerOverrideProperties { id: Some(id.0), on: over });
             }
             // Local Content: Add / Remove list the objects that can go in or out.
             let scene = &app.state.scene;

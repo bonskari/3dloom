@@ -190,3 +190,219 @@ fn container_expand_bounding_box_and_icon() {
         _ => panic!("a container is a helper"),
     }
 }
+
+/// Spotlight Parameters > Bitmap Fit (with Rectangle): the light's Aspect
+/// becomes an image file's width / height.
+#[test]
+fn light_bitmap_fit_takes_the_image_aspect() {
+    let d = tmp_dir("light-fit");
+    let path = d.join("wide.png");
+    image::RgbaImage::from_pixel(8, 2, image::Rgba([255, 255, 255, 255])).save(&path).unwrap();
+    let mut h = Harness::new();
+    h.app.native_file_dialogs = false;
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 2400.0));
+    let r = h.app.dispatch(Command::CreateLight { kind: loom_commands::light::LightKind::FreeSpot, position: [0.0, 0.0, 80.0], target: [0.0; 3] }).unwrap();
+    let id = loom_scene::NodeId(r["id"].as_u64().unwrap());
+    h.app.panel_tab = crate::Tab::Modify;
+    h.frames(3);
+    let aspect = |h: &Harness| match &h.app.state.scene.node(id).unwrap().object {
+        loom_scene::ObjectKind::Light(l) => l.aspect.get(),
+        _ => panic!("a light"),
+    };
+    assert_eq!(aspect(&h), 1.0, "the reference's default");
+    h.click(h.find(Role::Button, "Bitmap Fit").center());
+    h.frames(2);
+    assert_eq!(h.app.state.dialog, None, "unavailable for a circular cone");
+    h.cmd(Command::SetParameter { id: id.0, name: "Rectangle".into(), value: 1.0 });
+    h.click(h.find(Role::Button, "Bitmap Fit").center());
+    h.frames(2);
+    assert_eq!(h.app.state.dialog, Some(loom_commands::Dialog::LightBitmapFit { light: id.0 }));
+    super::choose_file(&mut h, &path, "Open");
+    h.frames(2);
+    assert!((aspect(&h) - 4.0).abs() < 1e-4, "8 x 2: {} {}", aspect(&h), h.app.state.status_prompt);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Material Editor Options: Top Light / Back Light / Ambient Light colour
+/// swatches beside the multipliers, and Default buttons back to the initial
+/// settings (Background Intensity 0.2).
+#[test]
+fn material_editor_options_light_colours_and_defaults() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    h.cmd(Command::SetMaterialEditorLightColor { which: "Top Light".into(), rgb: [255, 0, 0] });
+    h.cmd(Command::SetMaterialEditorLightColor { which: "Ambient Light".into(), rgb: [0, 0, 255] });
+    h.cmd(Command::SetMaterialEditorOption { name: "Top Light Multiplier".into(), value: 3.0 });
+    h.cmd(Command::SetMaterialEditorOption { name: "Background Intensity".into(), value: 0.7 });
+    let o = &h.app.state.scene.material_editor.options;
+    assert_eq!(o.top_light, Vec3::X);
+    h.app.state.dialog = Some(loom_commands::Dialog::MaterialEditorOptions);
+    h.frames(3);
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Material Editor Options"))).expect("the options window");
+    let swatches = h.widgets.iter().filter(|(r, _, w)| *r == Role::ColorButton && win.contains(w.center())).count();
+    assert_eq!(swatches, 3, "Top Light, Back Light and Ambient Light swatches");
+    let defaults = h.find_all(Role::Button, "Default");
+    assert_eq!(defaults.len(), 4);
+    // Top Light's Default (the first row), Ambient Light's and Background Intensity's.
+    h.click(defaults[0].center());
+    h.click(defaults[2].center());
+    h.click(defaults[3].center());
+    h.click(h.find(Role::Button, "OK").center());
+    h.frames(2);
+    let o = &h.app.state.scene.material_editor.options;
+    assert_eq!((o.top_light, o.top_multiplier), (Vec3::ONE, 1.0), "the initial top light");
+    assert_eq!(o.ambient, Vec3::ZERO);
+    assert_eq!(o.background_intensity, 0.2, "the reference's default");
+}
+
+/// Exclude/Include: the search field takes wildcards (Case Sensitive off by
+/// default), Display Subtree indents children under their parents, and a
+/// Selection Set highlights its objects for the arrow.
+#[test]
+fn exclude_include_search_subtree_and_selection_sets() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    let make = |h: &mut Harness, name: &str, x: f32| {
+        h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [x, 0.0, 0.0], size: [5.0; 3] });
+        let id = *h.app.state.selection.iter().next().unwrap();
+        h.cmd(Command::Rename { id: id.0, name: name.into() });
+        id
+    };
+    let base = make(&mut h, "Base", 0.0);
+    let arm = make(&mut h, "Arm", 10.0);
+    make(&mut h, "ball", 20.0);
+    h.cmd(Command::SetParent { id: arm.0, parent: Some(base.0) });
+    h.cmd(Command::SelectNodes { ids: vec![arm.0], op: loom_commands::SelectOp::Replace });
+    h.cmd(Command::NamedSelectionSet { name: "Arms".into() });
+    let r = h.app.dispatch(Command::CreateLight { kind: loom_commands::light::LightKind::Omni, position: [0.0, 0.0, 50.0], target: [0.0; 3] }).unwrap();
+    let light = r["id"].as_u64().unwrap();
+    h.app.state.dialog = Some(loom_commands::Dialog::LightExclude { light });
+    h.frames(3);
+    assert!(!h.text_rects("Arm").is_empty() && h.text_rects("    Arm").is_empty(), "flat by default");
+    h.click(h.find(Role::CheckBox, "Display Subtree").center());
+    h.frames(2);
+    assert!(!h.text_rects("    Arm").is_empty(), "Arm indented under Base");
+    h.click(h.find(Role::CheckBox, "Display Subtree").center());
+    // Search: "b*" finds Base and ball; Case Sensitive keeps Base only.
+    let field = h.widgets.iter().find(|(r, t, _)| *r == Role::TextInput && t.is_empty()).map(|w| w.2).expect("the search field");
+    h.click(field.center());
+    h.run(vec![egui::Event::Text("b*".into())]);
+    h.frames(2);
+    assert!(h.text_rects("Arm").is_empty() && !h.text_rects("Base").is_empty() && !h.text_rects("ball").is_empty(), "b* finds Base and ball");
+    h.click(h.find(Role::CheckBox, "Case Sensitive").center());
+    h.frames(2);
+    assert!(h.text_rects("Base").is_empty() && !h.text_rects("ball").is_empty(), "case: lowercase b only");
+    h.click(field.center());
+    h.mods = egui::Modifiers::COMMAND;
+    h.key(egui::Key::A);
+    h.mods = egui::Modifiers::NONE;
+    h.key(egui::Key::Backspace);
+    h.frames(2);
+    // Selection Sets: Arms highlights Arm; the arrow excludes it.
+    h.click(h.text_rects("Selection Sets")[0].center());
+    h.frames(2);
+    h.click(*h.text_centers("Arms").last().expect("the set in the list"));
+    h.frames(2);
+    h.click(h.find(Role::Button, ">>").center());
+    h.click(h.find(Role::Button, "OK").center());
+    h.frames(2);
+    let l = h.app.state.scene.node(loom_scene::NodeId(light)).unwrap().object.light().unwrap().exclusion.clone();
+    assert_eq!(l.nodes, vec![arm]);
+}
+
+/// Container rollout > Reload on a loaded container: its contents go back
+/// to the most recently saved definition (unsaved: unavailable).
+#[test]
+fn container_reload_restores_the_saved_definition() {
+    let d = tmp_dir("container-reload");
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    let b = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::CreateContainer { name: None, path: None });
+    let c = *h.app.state.selection.iter().next().unwrap();
+    h.app.panel_tab = crate::Tab::Modify;
+    h.frames(3);
+    h.click(h.find(Role::Button, "Reload").center());
+    h.frames(2);
+    assert_eq!(h.app.state.scene.descendants(c), vec![b], "unsaved: nothing to reload");
+    let path = d.join("c.loomc").to_string_lossy().into_owned();
+    h.cmd(Command::SaveContainer { id: Some(c.0), path: Some(path) });
+    h.cmd(Command::SetTransform { id: b.0, position: Some([30.0, 0.0, 0.0]), rotation_deg: None, scale: None });
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Sphere, position: [0.0; 3], size: [5.0; 3] });
+    let extra = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::AddToContainer { id: Some(c.0), nodes: Some(vec![extra.0]) });
+    h.cmd(Command::SelectNodes { ids: vec![c.0], op: loom_commands::SelectOp::Replace });
+    h.click(h.find(Role::Button, "Reload").center());
+    h.frames(2);
+    assert_eq!(h.app.state.scene.descendants(c), vec![b], "the saved contents only");
+    let x = h.app.state.scene.world_matrix(b).w_axis.x;
+    assert!(x.abs() < 1e-3, "the box back where it was saved: {x}");
+    assert!(h.app.state.scene.node(extra).is_none());
+    h.cmd(Command::UndoSceneOperation);
+    assert!(h.app.state.scene.node(extra).is_some(), "one undo step");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Container rollout > Contents > Override Obj Properties (off by
+/// default): the objects in the container take the container helper's
+/// display colour, hidden state and Renderable.
+#[test]
+fn container_override_object_properties() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    let b = *h.app.state.selection.iter().next().unwrap();
+    h.cmd(Command::CreateContainer { name: None, path: None });
+    let c = *h.app.state.selection.iter().next().unwrap();
+    h.app.panel_tab = crate::Tab::Modify;
+    h.frames(3);
+    let (scene, bn, cn) = (&h.app.state.scene, h.app.state.scene.node(b).unwrap(), h.app.state.scene.node(c).unwrap());
+    assert!(!cn.container.as_ref().unwrap().override_properties, "off by default");
+    assert_ne!(scene.display_color(bn), scene.display_color(cn));
+    h.cmd(Command::SetNodesProperty { ids: vec![c.0], name: "Renderable".into(), value: false });
+    assert!(h.app.state.scene.renders(h.app.state.scene.node(b).unwrap()), "the box renders by its own");
+    h.click(h.find(Role::CheckBox, "Override Obj Properties").center());
+    h.frames(2);
+    let (scene, bn, cn) = (&h.app.state.scene, h.app.state.scene.node(b).unwrap(), h.app.state.scene.node(c).unwrap());
+    assert!(cn.container.as_ref().unwrap().override_properties);
+    assert_eq!(scene.display_color(bn), scene.display_color(cn), "the container's colour");
+    assert!(!scene.renders(bn), "the container's Renderable");
+    h.cmd(Command::SetNodesProperty { ids: vec![c.0], name: "Hidden".into(), value: true });
+    assert!(!h.app.state.is_visible(h.app.state.scene.node(b).unwrap()), "hidden with the container");
+    h.cmd(Command::SetNodesProperty { ids: vec![c.0], name: "Hidden".into(), value: false });
+    h.cmd(Command::SelectNodes { ids: vec![c.0], op: loom_commands::SelectOp::Replace });
+    // Tools > Containers > Override Object Properties turns it off again.
+    super::widgets::menu_path(&mut h, &["Tools", "Containers", "Override Object Properties"]);
+    h.frames(2);
+    let (scene, bn, cn) = (&h.app.state.scene, h.app.state.scene.node(b).unwrap(), h.app.state.scene.node(c).unwrap());
+    assert!(!cn.container.as_ref().unwrap().override_properties);
+    assert!(scene.renders(bn) && scene.display_color(bn) != scene.display_color(cn), "off: the box's own");
+}
+
+/// Material Editor Options > Manual Update (default off): a sample slot
+/// keeps showing what it showed until it is clicked.
+#[test]
+fn material_editor_manual_update() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1600.0));
+    material_editor(&mut h);
+    h.frames(2);
+    assert!(!h.app.state.scene.material_editor.options.manual_update, "off by default");
+    h.app.state.dialog = Some(loom_commands::Dialog::MaterialEditorOptions);
+    h.frames(3);
+    h.click(h.find(Role::CheckBox, "Manual Update").center());
+    h.click(h.find(Role::Button, "OK").center());
+    h.frames(2);
+    assert!(h.app.state.scene.material_editor.options.manual_update);
+    let key = |h: &Harness| h.ctx.data(|d| d.get_temp::<(String, egui::TextureHandle)>(egui::Id::new(("material_preview", 0usize)))).map(|(k, _)| k).expect("slot 1 shown");
+    let shown = key(&h);
+    h.cmd(Command::SetMaterialColor { slot: Some(0), which: "Diffuse".into(), rgb: [255, 0, 0] });
+    h.frames(2);
+    assert_eq!(key(&h), shown, "not updated by the change");
+    let win = material_editor_rect(&h);
+    let slot = h.widgets.iter().filter(|(_, _, r)| win.contains_rect(*r) && r.width() > 40.0 && (r.width() - r.height()).abs() < 1.0).map(|w| w.2).min_by(|a, b| (a.min.y, a.min.x).partial_cmp(&(b.min.y, b.min.x)).unwrap()).expect("the sample slots");
+    h.click(slot.center());
+    h.frames(2);
+    assert_ne!(key(&h), shown, "a click shows the change");
+}

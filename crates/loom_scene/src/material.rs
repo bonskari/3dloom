@@ -1370,6 +1370,8 @@ pub struct EditorOptions {
     pub video_color_check: bool,
     /// Display Reflectance & Transmittance Information (below the slots).
     pub reflectance_display: bool,
+    /// Manual Update: a sample slot shows a change only when it is clicked.
+    pub manual_update: bool,
 }
 
 impl Default for EditorOptions {
@@ -1392,11 +1394,24 @@ impl Default for EditorOptions {
             show_end_result: true,
             video_color_check: false,
             reflectance_display: true,
+            manual_update: false,
         }
     }
 }
 
 impl EditorOptions {
+    /// Top Light / Back Light / Ambient Light colour (0-255 RGB) by its label.
+    pub fn set_color(&mut self, name: &str, rgb: [u8; 3]) -> Result<(), String> {
+        let c = Vec3::new(rgb[0] as f32, rgb[1] as f32, rgb[2] as f32) / 255.0;
+        match name {
+            "Top Light" => self.top_light = c,
+            "Back Light" => self.back_light = c,
+            "Ambient Light" => self.ambient = c,
+            other => return Err(format!("no Material Editor light \"{other}\" (Top Light, Back Light, Ambient Light)")),
+        }
+        Ok(())
+    }
+
     /// Sets an option by its dialog / toolbar label.
     pub fn set(&mut self, name: &str, value: f64) -> Result<(), String> {
         let v = value as f32;
@@ -1422,6 +1437,7 @@ impl EditorOptions {
             "Show End Result" => self.show_end_result = on,
             "Video Color Check" => self.video_color_check = on,
             "Display Reflectance & Transmittance" => self.reflectance_display = on,
+            "Manual Update" => self.manual_update = on,
             other => return Err(format!("no Material Editor option \"{other}\"")),
         }
         Ok(())

@@ -756,8 +756,18 @@ fn slot_widget(ui: &mut egui::Ui, app: &mut LoomApp, ctx: &egui::Context, slot: 
     let active = ed.active;
     let setup = PreviewSetup::from_options(&ed.slot_options(slot), ed.sample_type(slot), rotation(ctx, slot));
     let sample = slot_sample(app, slot);
-    let tex = preview_texture(ctx, app, egui::Id::new(("material_preview", slot)), &sample, size, &setup);
+    let key_id = egui::Id::new(("material_preview", slot));
+    // Manual Update: the slot keeps what it shows until it is clicked.
+    let kept = app.state.scene.material_editor.options.manual_update.then(|| ctx.data(|d| d.get_temp::<(String, egui::TextureHandle)>(key_id)).map(|(_, t)| t)).flatten();
+    let tex = match kept {
+        Some(t) => t,
+        None => preview_texture(ctx, app, key_id, &sample, size, &setup),
+    };
     let (rect, r) = ui.allocate_exact_size(egui::vec2(size as f32, size as f32), egui::Sense::click_and_drag());
+    if r.clicked() {
+        // Shown anew from the next frame.
+        ctx.data_mut(|d| d.remove::<(String, egui::TextureHandle)>(key_id));
+    }
     ui.painter().image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
     // Hot material: white corner triangles, outlined when it is used in the
     // scene, solid when it is on a selected object; the active slot a white border.
@@ -2721,18 +2731,47 @@ pub fn options(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
     let (start, mut o): (loom_scene::material::EditorOptions, loom_scene::material::EditorOptions) = ctx.data(|d| d.get_temp(id)).unwrap_or((current.clone(), current.clone()));
     let mut action = None;
     egui::Window::new("Material Editor Options").open(open).collapsible(false).resizable(false).show(ctx, |ui| {
+        ui.checkbox(&mut o.manual_update, "Manual Update");
         ui.checkbox(&mut o.antialias, "Antialias");
         ui.checkbox(&mut o.simple_multi, "Simple Multi Display Below Top Level");
         ui.checkbox(&mut o.maps_as_2d, "Display Maps as 2D");
-        egui::Grid::new("mtl_options_lights").num_columns(2).show(ui, |ui| {
-            ui.label("Top Light Multiplier:");
+        // The sample slots' lights: colour swatches, multipliers, and the
+        // Default buttons back to the initial settings.
+        let initial = loom_scene::material::EditorOptions::default();
+        let swatch = |ui: &mut egui::Ui, c: &mut glam::Vec3| {
+            let mut rgb = c.to_array().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+            if crate::color_selector::srgb(ui, &mut rgb).changed() {
+                *c = glam::Vec3::new(rgb[0] as f32, rgb[1] as f32, rgb[2] as f32) / 255.0;
+            }
+        };
+        egui::Grid::new("mtl_options_lights").num_columns(4).show(ui, |ui| {
+            ui.label("Top Light:");
+            swatch(ui, &mut o.top_light);
             ui.add(crate::spinner::spin(&mut o.top_multiplier, 0.0..=10.0).speed(0.05).fixed_decimals(2));
+            if ui.button("Default").clicked() {
+                (o.top_light, o.top_multiplier) = (initial.top_light, initial.top_multiplier);
+            }
             ui.end_row();
-            ui.label("Back Light Multiplier:");
+            ui.label("Back Light:");
+            swatch(ui, &mut o.back_light);
             ui.add(crate::spinner::spin(&mut o.back_multiplier, 0.0..=10.0).speed(0.05).fixed_decimals(2));
+            if ui.button("Default").clicked() {
+                (o.back_light, o.back_multiplier) = (initial.back_light, initial.back_multiplier);
+            }
+            ui.end_row();
+            ui.label("Ambient Light:");
+            swatch(ui, &mut o.ambient);
+            ui.label("");
+            if ui.button("Default").clicked() {
+                o.ambient = initial.ambient;
+            }
             ui.end_row();
             ui.label("Background Intensity:");
+            ui.label("");
             ui.add(crate::spinner::spin(&mut o.background_intensity, 0.0..=1.0).speed(0.01).fixed_decimals(2));
+            if ui.button("Default").clicked() {
+                o.background_intensity = initial.background_intensity;
+            }
             ui.end_row();
         });
         ui.label(egui::RichText::new("Slots").strong());
@@ -2756,6 +2795,7 @@ pub fn options(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
     let apply = |app: &mut LoomApp, o: &loom_scene::material::EditorOptions, slots: bool| {
         let b = |v: bool| if v { 1.0 } else { 0.0 };
         let mut list = vec![
+            ("Manual Update", b(o.manual_update)),
             ("Antialias", b(o.antialias)),
             ("Simple Multi Display Below Top Level", b(o.simple_multi)),
             ("Display Maps as 2D", b(o.maps_as_2d)),
@@ -2768,6 +2808,10 @@ pub fn options(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
         }
         for (name, value) in list {
             let _ = app.dispatch(Command::SetMaterialEditorOption { name: name.into(), value });
+        }
+        for (which, c) in [("Top Light", o.top_light), ("Back Light", o.back_light), ("Ambient Light", o.ambient)] {
+            let rgb = c.to_array().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let _ = app.dispatch(Command::SetMaterialEditorLightColor { which: which.into(), rgb });
         }
     };
     match action {

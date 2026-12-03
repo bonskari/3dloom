@@ -3083,6 +3083,10 @@ impl AppState {
             if pn.object.is_group_head() && pn.hidden {
                 return false;
             }
+            // A container overriding its objects' properties hides them with it.
+            if pn.container.as_ref().is_some_and(|c| c.override_properties) && (pn.hidden || self.scene.layer(pn.layer).is_some_and(|l| l.hidden)) {
+                return false;
+            }
             cur = pn.parent;
         }
         let c = &self.hide_category;

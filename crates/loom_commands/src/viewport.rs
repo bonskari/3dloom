@@ -745,6 +745,8 @@ pub enum Dialog {
     PointCacheLoad { index: u32 },
     /// Distribution (Photometric Web) > Choose Photometric File of light `light`.
     PhotometricWeb { light: u64 },
+    /// Spotlight / Directional Parameters > Bitmap Fit of light `light`.
+    LightBitmapFit { light: u64 },
     /// File > New on a scene with objects: Keep Objects and Hierarchy / Keep Objects / New All.
     NewScene,
     /// File > Reset after the save prompt: "Do you really want to reset?"

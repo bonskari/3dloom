@@ -672,6 +672,15 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             commit(state, "Container Expand Bounding Box", Change::SetNodeProps { id: cid, before: Box::new(before), after: Box::new(after) })?;
             Ok(json!({ "container": cid.0, "expand_bounding_box": on }))
         }
+        C::SetContainerOverrideProperties { id, on } => {
+            let cid = resolve_container_id(state, id.map(NodeId))?;
+            let node = state.scene.node(cid).ok_or_else(|| missing(cid))?;
+            let before = node.props();
+            let mut after = before.clone();
+            after.container.as_mut().ok_or("not a Container")?.override_properties = on;
+            commit(state, "Override Object Properties", Change::SetNodeProps { id: cid, before: Box::new(before), after: Box::new(after) })?;
+            Ok(json!({ "container": cid.0, "override_properties": on }))
+        }
         C::InheritContainer { path } => match path {
             Some(p) => inherit_container(state, p),
             None => {
@@ -1426,6 +1435,7 @@ fn create_container(state: &mut AppState, name: Option<String>, path: Option<Str
         saved_children: Vec::new(),
         display_status: false,
         expand_bounding_box: false,
+        override_properties: false,
     });
     let mut changes = vec![Change::AddNode(node)];
     for &m in &members {
@@ -1499,7 +1509,7 @@ fn inherit_container(state: &mut AppState, path: String) -> Result<Value, String
     let mut doc = crate::file::read(std::path::Path::new(&path))?;
     let head = doc.scene.nodes().find(|n| n.container.is_some() && n.parent.is_none()).map(|n| n.id).ok_or_else(|| format!("{path}: not a container definition"))?;
     if let Some(n) = doc.scene.node_mut(head) {
-        n.container = Some(loom_scene::ContainerInfo { path: path.clone(), open: false, unloaded: false, saved_children: Vec::new(), display_status: false, expand_bounding_box: false });
+        n.container = Some(loom_scene::ContainerInfo { path: path.clone(), open: false, unloaded: false, saved_children: Vec::new(), display_status: false, expand_bounding_box: false, override_properties: false });
     }
     let map = crate::file::merge_map(state, &doc, None, &[], &[], "Inherit Container")?;
     let cid = *map.get(&head).ok_or("the container did not merge")?;
@@ -1597,6 +1607,22 @@ fn reload_container(state: &mut AppState, id: Option<NodeId>) -> Result<Value, S
     let before = node.props();
     let mut after = before.clone();
     let info = after.container.as_mut().ok_or("not a Container")?;
+    if !info.unloaded {
+        // A loaded container goes back to its most recently saved definition.
+        if info.path.is_empty() {
+            return Err("Reload: the container has not been saved".into());
+        }
+        let saved = read_definition(&info.path, cid).ok_or_else(|| format!("{}: cannot read the definition", info.path))?;
+        let inside = state.scene.descendants(cid);
+        // An object taken out of the container since stays where it is.
+        let saved: Vec<Node> = saved.into_iter().filter(|n| inside.contains(&n.id) || state.scene.node(n.id).is_none()).collect();
+        let count = saved.len();
+        let mut changes: Vec<Change> = inside.into_iter().rev().map(Change::RemoveNode).collect();
+        changes.extend(saved.into_iter().map(Change::AddNode));
+        commit(state, "Reload Container", Change::Group(changes))?;
+        state.selection.retain(|s| state.scene.node(*s).is_some());
+        return Ok(json!({ "container": cid.0, "reloaded_nodes": count }));
+    }
     let mut children = info.saved_children.clone();
     if children.is_empty() && !info.path.is_empty() {
         children = read_definition(&info.path, cid).unwrap_or_default();

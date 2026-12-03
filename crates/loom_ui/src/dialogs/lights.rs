@@ -376,6 +376,10 @@ struct ExcludeState {
     left: Vec<NodeId>,
     right: Vec<NodeId>,
     filter: String,
+    /// Display Subtree: the Scene Objects list indented by the hierarchy.
+    subtree: bool,
+    /// Case Sensitive: the search field matches names by case.
+    case: bool,
 }
 
 /// Exclude/Include: move scene objects into the light's list, choose
@@ -389,11 +393,24 @@ pub fn light_exclude(ctx: &egui::Context, app: &mut LoomApp, light: u64, open: &
     let mut st: ExcludeState = ctx.data(|d| d.get_temp(key)).unwrap_or_else(|| ExcludeState { include: l.exclusion.include, scope: l.exclusion.scope, nodes: l.exclusion.nodes.clone(), ..Default::default() });
     let mut done: Option<bool> = None;
     let scene = &app.state.scene;
-    let objects: Vec<(NodeId, String)> = scene
-        .nodes()
-        .filter(|n| !matches!(n.object, ObjectKind::Light(_)) && !loom_commands::light::is_light_target(scene, n.id))
-        .map(|n| (n.id, n.name.clone()))
-        .collect();
+    let listed = |n: &loom_scene::Node| !matches!(n.object, ObjectKind::Light(_)) && !loom_commands::light::is_light_target(scene, n.id);
+    let mut objects: Vec<(NodeId, String)> = scene.nodes().filter(|n| listed(n)).map(|n| (n.id, n.name.clone())).collect();
+    // Each object's depth under its nearest listed ancestor (Display Subtree).
+    let mut depth: std::collections::HashMap<NodeId, usize> = std::collections::HashMap::new();
+    if st.subtree {
+        let ids: Vec<NodeId> = objects.iter().map(|o| o.0).collect();
+        let parent_of = |id: NodeId| scene.ancestors(id).into_iter().find(|a| ids.contains(a));
+        let mut rows: Vec<(NodeId, String)> = Vec::new();
+        fn walk(objects: &[(NodeId, String)], parent: Option<NodeId>, d: usize, parent_of: &dyn Fn(NodeId) -> Option<NodeId>, rows: &mut Vec<(NodeId, String)>, depth: &mut std::collections::HashMap<NodeId, usize>) {
+            for (id, name) in objects.iter().filter(|(id, _)| parent_of(*id) == parent) {
+                rows.push((*id, name.clone()));
+                depth.insert(*id, d);
+                walk(objects, Some(*id), d + 1, parent_of, rows, depth);
+            }
+        }
+        walk(&objects, None, 0, &parent_of, &mut rows, &mut depth);
+        objects = rows;
+    }
     let name_of = |id: NodeId| objects.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone()).unwrap_or_else(|| format!("#{}", id.0));
     egui::Window::new("Exclude/Include").open(open).resizable(false).show(ctx, |ui| {
         ui.horizontal(|ui| {
@@ -412,17 +429,29 @@ pub fn light_exclude(ctx: &egui::Context, app: &mut LoomApp, light: u64, open: &
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label("Scene Objects");
-                ui.add(egui::TextEdit::singleline(&mut st.filter).hint_text("Search").desired_width(160.0));
                 egui::ScrollArea::vertical().id_salt("exclude_left").max_height(220.0).show(ui, |ui| {
-                    let f = st.filter.to_lowercase();
-                    for (id, name) in objects.iter().filter(|(id, n)| !st.nodes.contains(id) && n.to_lowercase().contains(&f)) {
+                    for (id, name) in objects.iter().filter(|(id, n)| !st.nodes.contains(id) && crate::dialogs::select_from_scene::name_matches(&st.filter, n, st.case)) {
                         let on = st.left.contains(id);
-                        if ui.selectable_label(on, name).clicked() {
+                        let indent = depth.get(id).copied().unwrap_or(0);
+                        let label = format!("{}{name}", "    ".repeat(indent));
+                        if ui.selectable_label(on, label).clicked() {
                             if on {
                                 st.left.retain(|x| x != id);
                             } else {
                                 st.left.push(*id);
                             }
+                        }
+                    }
+                });
+                // Search field (wildcards), Display Subtree, Case Sensitive, Selection Sets.
+                ui.add(egui::TextEdit::singleline(&mut st.filter).hint_text("Search").desired_width(160.0));
+                ui.checkbox(&mut st.subtree, "Display Subtree");
+                ui.checkbox(&mut st.case, "Case Sensitive");
+                let sets: Vec<(String, Vec<NodeId>)> = app.state.live_named_sets().map(|(n, v)| (n.clone(), v.clone())).collect();
+                egui::ComboBox::from_id_salt("exclude_selection_sets").selected_text("Selection Sets").show_ui(ui, |ui| {
+                    for (name, members) in &sets {
+                        if ui.selectable_label(false, name).clicked() {
+                            st.left = members.iter().copied().filter(|m| objects.iter().any(|(id, _)| id == m) && !st.nodes.contains(m)).collect();
                         }
                     }
                 });

@@ -492,7 +492,7 @@ impl Scene {
         if !g.enabled {
             return surfaces;
         }
-        let mut each = |s: &mut crate::material::Surface| {
+        let each = |s: &mut crate::material::Surface| {
             s.for_each_map_mut(&mut |m| {
                 if m.kind == crate::material::MapType::Bitmap {
                     m.gamma_power = g.bitmap_power(m.gamma, || crate::maps::file_gamma(std::path::Path::new(&m.path)));
@@ -838,12 +838,29 @@ impl Scene {
         self.layers.iter_mut().find(|l| l.id == id)
     }
 
+    /// The container whose Override Object Properties decides a node's
+    /// display: its nearest container ancestor with it on.
+    pub fn overriding_container(&self, node: &Node) -> Option<&Node> {
+        let mut cur = node.parent;
+        while let Some(p) = cur {
+            let pn = self.node(p)?;
+            if pn.container.as_ref().is_some_and(|c| c.override_properties) {
+                return Some(pn);
+            }
+            cur = pn.parent;
+        }
+        None
+    }
+
     /// A fresh layer id (ids are never reused).
     /// The colour a node shows in the viewports: its layer's when its colour is By Layer.
     pub fn display_color(&self, node: &Node) -> [u8; 3] {
         // A light that is off shows black.
         if matches!(&node.object, crate::node::ObjectKind::Light(l) if !l.on.get()) {
             return [0, 0, 0];
+        }
+        if let Some(c) = self.overriding_container(node) {
+            return self.display_color(c);
         }
         match self.layer(node.layer) {
             Some(l) if node.display.color_by_layer => l.color,
@@ -855,6 +872,10 @@ impl Scene {
     /// Display Properties are By Layer (the map, colour mode and link
     /// display stay the object's).
     pub fn display_of(&self, node: &Node) -> crate::node::DisplayProps {
+        if let Some(c) = self.overriding_container(node) {
+            // Override Object Properties: the container's (the map stays the object's).
+            return crate::node::DisplayProps { texture: node.display.texture.clone(), ..self.display_of(c) };
+        }
         match self.layer(node.layer) {
             Some(l) if node.display.by_layer => crate::node::DisplayProps {
                 texture: node.display.texture.clone(),
@@ -881,7 +902,10 @@ impl Scene {
 
     /// Whether renders include the node (Renderable, from the layer when By Layer).
     pub fn is_renderable(&self, node: &Node) -> bool {
-        self.render_of(node).renderable
+        match self.overriding_container(node) {
+            Some(c) => self.render_of(c).renderable,
+            None => self.render_of(node).renderable,
+        }
     }
 
     /// Whether renders (Render, bake, the Realistic shading's lit surfaces)

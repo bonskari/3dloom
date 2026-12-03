@@ -242,7 +242,13 @@ fn cone(ui: &mut egui::Ui, app: &mut LoomApp, id: NodeId, l: &LightObject) {
             }
         });
     });
-    number(ui, app, id, "Aspect", "Aspect:", l.aspect.get(), false);
+    ui.horizontal(|ui| {
+        number(ui, app, id, "Aspect", "Aspect:", l.aspect.get(), false);
+        // Bitmap Fit: the aspect of an image file (a rectangular cone).
+        if ui.add_enabled(l.rectangle.get(), egui::Button::new("Bitmap Fit")).clicked() {
+            app.state.dialog = Some(loom_commands::Dialog::LightBitmapFit { light: id.0 });
+        }
+    });
 }
 
 fn skylight(ui: &mut egui::Ui, app: &mut LoomApp, id: NodeId, l: &LightObject) {
