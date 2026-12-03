@@ -239,7 +239,7 @@ fn material_editor_options_light_colours_and_defaults() {
     h.app.state.dialog = Some(loom_commands::Dialog::MaterialEditorOptions);
     h.frames(3);
     let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Material Editor Options"))).expect("the options window");
-    let swatches = h.widgets.iter().filter(|(r, _, w)| *r == Role::ColorButton && win.contains(w.center())).count();
+    let swatches = h.widgets.iter().filter(|(r, _, w)| *r == Role::ColorWell && win.contains(w.center())).count();
     assert_eq!(swatches, 3, "Top Light, Back Light and Ambient Light swatches");
     let defaults = h.find_all(Role::Button, "Default");
     assert_eq!(defaults.len(), 4);
