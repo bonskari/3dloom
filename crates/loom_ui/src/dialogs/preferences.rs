@@ -143,6 +143,7 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
                     check(ui, app, "Backup on Save", "Backup on Save");
                     check(ui, app, "Compress on Save", "Compress on Save");
                     check(ui, app, "Increment on Save", "Increment on Save");
+                    check(ui, app, "Reload Textures on Change", "Reload textures on change");
                     ui.horizontal(|ui| number(ui, app, "Recent Files in File Menu", "Recent Files in File Menu:", 0.0..=50.0, 0));
                 });
                 ui.group(|ui| {

@@ -463,7 +463,19 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
             }
             if ui.button("Configure Button Sets").clicked() {
                 app.configure_utility_buttons = Some(app.state.utility_buttons.clone());
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(SET_NAME), app.state.utility_set.clone()));
             }
+        });
+        // Sets: the built-in Default and the saved button sets.
+        ui.horizontal(|ui| {
+            ui.label("Sets:");
+            egui::ComboBox::from_id_salt("utility_sets").selected_text(app.state.utility_set.clone()).show_ui(ui, |ui| {
+                for name in set_names(app) {
+                    if ui.selectable_label(app.state.utility_set == name, name.as_str()).clicked() {
+                        let _ = app.dispatch(Command::UseUtilityButtonSet { name });
+                    }
+                }
+            });
         });
         for label in app.state.utility_buttons.clone() {
             let u = utility_named(&label);
@@ -875,16 +887,50 @@ fn more_dialog(ctx: &egui::Context, app: &mut LoomApp) {
     }
 }
 
-/// Configure Button Sets: the utilities on the left, the panel's buttons on
-/// the right; click a utility, then a button to put it there; Total Buttons
-/// sets how many there are.
+/// Where the Configure Button Sets dialog keeps the Sets field's text.
+const SET_NAME: &str = "configure_utility_set_name";
+
+/// The Sets list: Default, then the saved sets (a saved Default only once).
+fn set_names(app: &LoomApp) -> Vec<String> {
+    let mut names = vec![loom_commands::state::DEFAULT_UTILITY_SET.to_owned()];
+    names.extend(app.state.prefs.utility_sets.iter().map(|s| s.name.clone()).filter(|n| n != loom_commands::state::DEFAULT_UTILITY_SET));
+    names
+}
+
+/// Configure Button Sets: the Sets field with its list, Save and Delete;
+/// the utilities on the left, the panel's buttons on the right; click a
+/// utility, then a button to put it there; Total Buttons sets how many
+/// there are.
 fn configure_dialog(ctx: &egui::Context, app: &mut LoomApp) {
     let Some(mut buttons) = app.configure_utility_buttons.take() else { return };
     let id = egui::Id::new("configure_utility_pick");
+    let name_id = egui::Id::new(SET_NAME);
     let mut pick: Option<String> = ctx.data(|d| d.get_temp(id)).flatten();
+    let mut name: String = ctx.data(|d| d.get_temp(name_id)).unwrap_or_else(|| app.state.utility_set.clone());
     let mut open = true;
     let mut done: Option<bool> = None;
     egui::Window::new("Configure Button Sets").open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Sets:");
+            ui.add(egui::TextEdit::singleline(&mut name).desired_width(140.0));
+            egui::ComboBox::from_id_salt("configure_utility_sets").selected_text("").width(24.0).show_ui(ui, |ui| {
+                for n in set_names(app) {
+                    if ui.selectable_label(n == name, n.as_str()).clicked() {
+                        buttons = app.state.prefs.utility_sets.iter().find(|s| s.name == n).map(|s| s.buttons.clone()).unwrap_or_else(loom_commands::state::default_utility_buttons);
+                        name = n;
+                    }
+                }
+            });
+            if ui.add_enabled(!name.trim().is_empty(), egui::Button::new("Save")).clicked() {
+                let _ = app.dispatch(Command::SaveUtilityButtonSet { name: name.clone(), names: buttons.iter().filter(|b| !b.is_empty()).cloned().collect() });
+            }
+            let saved = app.state.prefs.utility_sets.iter().any(|s| s.name == name);
+            if ui.add_enabled(saved, egui::Button::new("Delete")).clicked() {
+                let _ = app.dispatch(Command::DeleteUtilityButtonSet { name: name.clone() });
+                buttons = app.state.utility_buttons.clone();
+                name = app.state.utility_set.clone();
+            }
+        });
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.label("Utilities:");
@@ -924,11 +970,20 @@ fn configure_dialog(ctx: &egui::Context, app: &mut LoomApp) {
     match (done, open) {
         (Some(true), _) => {
             let _ = app.dispatch(Command::SetUtilityButtons { names: buttons.into_iter().filter(|b| !b.is_empty()).collect() });
-            ctx.data_mut(|d| d.remove::<Option<String>>(id));
+            ctx.data_mut(|d| {
+                d.remove::<Option<String>>(id);
+                d.remove::<String>(name_id);
+            });
         }
-        (Some(false), _) | (None, false) => ctx.data_mut(|d| d.remove::<Option<String>>(id)),
+        (Some(false), _) | (None, false) => ctx.data_mut(|d| {
+            d.remove::<Option<String>>(id);
+            d.remove::<String>(name_id);
+        }),
         (None, true) => {
-            ctx.data_mut(|d| d.insert_temp(id, pick));
+            ctx.data_mut(|d| {
+                d.insert_temp(id, pick);
+                d.insert_temp(name_id, name);
+            });
             app.configure_utility_buttons = Some(buttons);
         }
     }

@@ -464,6 +464,10 @@ pub struct LoomApp {
     pub baked_cache: std::collections::HashMap<String, Option<std::sync::Arc<loom_render::Bitmap>>>,
     /// `state.bitmap_generation` the caches were filled at (Reload clears them).
     pub bitmap_generation: u64,
+    /// Preferences > Files > Reload textures on change: the dates of the
+    /// shown bitmap files when last looked at, and when that was (UI time).
+    bitmap_dates: std::collections::HashMap<String, Option<std::time::SystemTime>>,
+    bitmap_dates_checked: f64,
     pub last_error: Option<String>,
     /// Edit Button Appearance is open for this action.
     pub button_look: Option<String>,
@@ -556,6 +560,30 @@ impl LoomApp {
         s
     }
 
+    /// Preferences > Files > Reload textures on change: once a second, a
+    /// shown bitmap file whose date changed is read again (every map and
+    /// view reloads, as Reload does).
+    fn reload_changed_bitmaps(&mut self, now: f64) {
+        if !self.state.prefs.reload_textures_on_change || now - self.bitmap_dates_checked < 1.0 {
+            return;
+        }
+        self.bitmap_dates_checked = now;
+        let mut changed = false;
+        let paths: Vec<String> = self.bitmap_cache.keys().cloned().collect();
+        for path in paths {
+            let file = self.state.paths.resolve_bitmap(&path).unwrap_or_else(|| std::path::PathBuf::from(&path));
+            let date = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+            match self.bitmap_dates.insert(path, date) {
+                Some(was) if was != date => changed = true,
+                _ => {}
+            }
+        }
+        if changed {
+            self.state.bitmap_generation += 1;
+            self.state.mesh_dirty = true;
+        }
+    }
+
     /// Writes the settings file when something in it changed.
     fn persist_settings(&mut self) {
         let Some(path) = self.settings_path.clone() else { return };
@@ -595,6 +623,8 @@ impl LoomApp {
             bitmap_cache: std::collections::HashMap::new(),
             baked_cache: std::collections::HashMap::new(),
             bitmap_generation: 0,
+            bitmap_dates: std::collections::HashMap::new(),
+            bitmap_dates_checked: f64::NEG_INFINITY,
             create_kind: None,
             create_compound: false,
             create_extended: false,
@@ -1732,6 +1762,7 @@ impl LoomApp {
             Some(p) => d.insert_temp(egui::Id::new(color_selector::DISPLAY_POWER), p),
             None => d.remove::<f32>(egui::Id::new(color_selector::DISPLAY_POWER)),
         });
+        self.reload_changed_bitmaps(ctx.input(|i| i.time));
         ctx.input(|i| self.input_log.record(&i.raw, i.time));
         if ctx.input(|i| i.viewport().close_requested()) && self.state.dirty() && !self.state.exit_requested {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

@@ -132,3 +132,102 @@ fn viewport_shader_builds() {
     let crate::realistic::Gpu::Ready(rs) = &h.app.gpu else { panic!("the GPU is ready") };
     let _ = loom_render::ViewportRenderer::new(&rs.device, rs.target_format, 1);
 }
+
+/// The widget of `role` nearest right of `rect` on its row.
+fn right_of(h: &Harness, role: Role, rect: egui::Rect) -> egui::Rect {
+    h.widgets
+        .iter()
+        .filter(|(r, _, w)| *r == role && w.min.x >= rect.max.x - 1.0 && (w.center().y - rect.center().y).abs() < rect.height())
+        .min_by(|a, b| a.2.min.x.total_cmp(&b.2.min.x))
+        .map(|w| w.2)
+        .unwrap_or_else(|| panic!("no {role:?} right of {rect:?}"))
+}
+
+/// Configure Button Sets: a set saved under a name (Sets field, Save) is
+/// kept in the settings and listed in the Utilities panel's Sets list, which
+/// switches between it and the built-in Default; Delete removes it.
+#[test]
+fn utilities_named_button_sets() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    h.app.panel_tab = crate::Tab::Utilities;
+    h.frames(2);
+    assert_eq!(h.app.state.utility_set, "Default");
+    h.click(h.find(Role::Button, "Configure Button Sets").center());
+    let win = || egui::Id::new("Configure Button Sets");
+    let rect = |h: &Harness| h.ctx.memory(|m| m.area_rect(win())).expect("the dialog");
+    // Total Buttons down, then Panorama Exporter onto the first button.
+    let spin = h.spinner_after("Total Buttons:");
+    h.drag(spin.center(), spin.center() + egui::vec2(0.0, 200.0));
+    h.click(h.text_rect("Panorama Exporter", rect(&h)).unwrap().center());
+    let first = h.find_all(Role::Button, "Measure").into_iter().filter(|r| rect(&h).contains_rect(*r)).max_by(|a, b| a.min.x.total_cmp(&b.min.x)).expect("the first button");
+    h.click(first.center());
+    // Name it in the Sets field and Save.
+    let field = right_of(&h, Role::TextInput, h.find_all(Role::Label, "Sets:").into_iter().find(|r| rect(&h).contains_rect(*r)).expect("the dialog's Sets field"));
+    type_into(&mut h, field, "Rendering");
+    h.click(h.find(Role::Button, "Save").center());
+    h.frames(2);
+    let saved = h.app.state.prefs.utility_sets.iter().find(|s| s.name == "Rendering").expect("saved").clone();
+    assert_eq!(saved.buttons.first().map(String::as_str), Some("Panorama Exporter"));
+    assert_eq!(h.app.state.utility_set, "Rendering");
+    assert_eq!(h.app.state.utility_buttons, saved.buttons, "the panel shows it");
+    h.click(h.text_rect("OK", rect(&h)).unwrap().center());
+    // The panel's Sets list goes back to Default and again to the saved set.
+    let sets = h.find_all(Role::Label, "Sets:")[0];
+    h.click(right_of(&h, Role::ComboBox, sets).center());
+    h.click(h.find(Role::Button, "Default").center());
+    assert_eq!(h.app.state.utility_set, "Default");
+    assert_eq!(h.app.state.utility_buttons, loom_commands::state::default_utility_buttons());
+    h.click(right_of(&h, Role::ComboBox, sets).center());
+    h.click(h.find(Role::Button, "Rendering").center());
+    assert_eq!(h.app.state.utility_buttons, saved.buttons);
+    // Delete it in the dialog: the panel is back on Default.
+    h.click(h.find(Role::Button, "Configure Button Sets").center());
+    h.click(h.find(Role::Button, "Delete").center());
+    h.frames(2);
+    assert!(h.app.state.prefs.utility_sets.is_empty(), "deleted");
+    assert_eq!(h.app.state.utility_set, "Default");
+    assert_eq!(h.app.state.utility_buttons, loom_commands::state::default_utility_buttons());
+}
+
+/// Preferences > Files > Reload textures on change (default on): a shown
+/// bitmap whose file date changes is read again; off, it is kept.
+#[test]
+fn preferences_reload_textures_on_change() {
+    let dir = std::env::temp_dir().join(format!("loom-ui-reload-textures-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("swatch.png");
+    let write = |c: [u8; 3], secs: u64| {
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([c[0], c[1], c[2], 255])).save(&file).unwrap();
+        let f = std::fs::File::options().write(true).open(&file).unwrap();
+        f.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+    };
+    write([255, 0, 0], 1_000_000);
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    assert!(h.app.state.prefs.reload_textures_on_change, "on by default");
+    let map = loom_scene::Map::bitmap(file.to_string_lossy().into_owned(), 1.0);
+    let colour = |h: &mut Harness| {
+        let images = h.app.map_images(&map);
+        loom_scene::maps::eval(&map, [0.5, 0.5], &images)
+    };
+    assert!(colour(&mut h)[0] > 0.9, "red at first");
+    h.frames(40);
+    write([0, 0, 255], 2_000_000);
+    h.frames(40);
+    let c = colour(&mut h);
+    assert!(c[2] > 0.9 && c[0] < 0.1, "read again when its date changed: {c:?}");
+    // Off in Preferences > Files: the file is kept as read.
+    prefs_tab(&mut h, "Files");
+    h.click(h.find(Role::CheckBox, "Reload textures on change").center());
+    h.click(h.find(Role::Button, "OK").center());
+    assert!(!h.app.state.prefs.reload_textures_on_change);
+    let generation = h.app.state.bitmap_generation;
+    write([0, 255, 0], 3_000_000);
+    h.frames(40);
+    assert_eq!(h.app.state.bitmap_generation, generation, "not reloaded");
+    let c = colour(&mut h);
+    assert!(c[2] > 0.9 && c[1] < 0.1, "still blue: {c:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

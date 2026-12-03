@@ -382,7 +382,7 @@ pub(crate) fn start(state: &mut AppState, mut req: RenderRequest) -> Result<Valu
     let s = &req.settings;
     let name = viewport_name(state, req.viewport);
     // The title shows the display gamma when gamma correction is enabled.
-    let gamma = if s.gamma.enabled { format!(", Display Gamma: {:.1}", loom_scene::render::DISPLAY_GAMMA) } else { String::new() };
+    let gamma = if s.gamma.enabled { format!(", Display Gamma: {:.1}", s.gamma.display) } else { String::new() };
     state.rendered.title = format!("{name}, frame {}{gamma}, RGBA Color 8 Bits/Channel (1:{:.3})", state.current_frame, s.image_aspect());
     // Render Output > Rendered Frame Window off: the render runs (and saves) unseen.
     if s.rendered_frame_window {

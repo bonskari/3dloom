@@ -1510,6 +1510,42 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             state.utility_buttons = names.into_iter().filter(|n| crate::state::UTILITIES.contains(&n.as_str())).collect();
             Ok(json!({ "buttons": state.utility_buttons }))
         }
+        C::SaveUtilityButtonSet { name, names } => {
+            let name = name.trim().to_owned();
+            if name.is_empty() {
+                return Err("a button set needs a name".into());
+            }
+            let buttons: Vec<String> = names.into_iter().filter(|n| crate::state::UTILITIES.contains(&n.as_str())).take(32).collect();
+            let sets = &mut state.prefs.utility_sets;
+            match sets.iter_mut().find(|s| s.name == name) {
+                Some(s) => s.buttons = buttons.clone(),
+                None => sets.push(crate::state::UtilitySet { name: name.clone(), buttons: buttons.clone() }),
+            }
+            state.utility_buttons = buttons;
+            state.utility_set = name;
+            Ok(json!({ "set": state.utility_set, "buttons": state.utility_buttons }))
+        }
+        C::DeleteUtilityButtonSet { name } => {
+            let n = state.prefs.utility_sets.len();
+            state.prefs.utility_sets.retain(|s| s.name != name);
+            if state.prefs.utility_sets.len() == n {
+                return Err(format!("no button set named {name}"));
+            }
+            if state.utility_set == name {
+                state.utility_set = crate::state::DEFAULT_UTILITY_SET.to_owned();
+                state.utility_buttons = crate::state::default_utility_buttons();
+            }
+            Ok(json!({ "set": state.utility_set, "buttons": state.utility_buttons }))
+        }
+        C::UseUtilityButtonSet { name } => {
+            state.utility_buttons = match state.prefs.utility_sets.iter().find(|s| s.name == name) {
+                Some(s) => s.buttons.clone(),
+                None if name == crate::state::DEFAULT_UTILITY_SET => crate::state::default_utility_buttons(),
+                None => return Err(format!("no button set named {name}")),
+            };
+            state.utility_set = name;
+            Ok(json!({ "set": state.utility_set, "buttons": state.utility_buttons }))
+        }
         C::TrackBarShowFrameNumbersToggle => toggle(&mut state.track_bar_frame_numbers, "track_bar_frame_numbers"),
         C::TrackBarKeyableOnlyToggle => toggle(&mut state.track_bar_keyable_only, "track_bar_keyable_only"),
         C::TrackBarShowSelectionRangeToggle => toggle(&mut state.track_bar_selection_range, "track_bar_selection_range"),

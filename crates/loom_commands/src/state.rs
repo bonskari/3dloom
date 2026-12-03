@@ -1042,6 +1042,10 @@ pub struct Prefs {
     pub increment_on_save: bool,
     /// Preferences > Files: Zoom Extents on Import.
     pub zoom_extents_on_import: bool,
+    /// Preferences > Files > Reload textures on change: a bitmap file the
+    /// scene shows is read again when its date changes (default on as the
+    /// reference says).
+    pub reload_textures_on_change: bool,
     /// Preferences > Rendering > Messages: Write Messages to File, the
     /// .log file, Append to File (off: the first message of a session
     /// starts the file anew).
@@ -1091,6 +1095,23 @@ pub struct Prefs {
     /// Viewports > Display Driver > Antialiasing: the viewports' MSAA sample
     /// count, 1 (None) or 4. The window takes it when 3dLoom starts.
     pub viewport_antialiasing: u32,
+    /// Utilities > Configure Button Sets: the saved button sets.
+    pub utility_sets: Vec<UtilitySet>,
+}
+
+/// A saved Utilities panel button set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UtilitySet {
+    pub name: String,
+    pub buttons: Vec<String>,
+}
+
+/// The built-in button set's name (the reference's one default set).
+pub const DEFAULT_UTILITY_SET: &str = "Default";
+
+/// The built-in button set: every utility but the ones the More list holds.
+pub fn default_utility_buttons() -> Vec<String> {
+    UTILITIES.iter().filter(|s| !matches!(**s, "Resource Collector" | "IFL Manager" | "Shape Check" | "Follow/Bank" | "Batch ProOptimizer")).map(|s| (*s).to_owned()).collect()
 }
 
 fn default_nudge() -> f32 {
@@ -1164,6 +1185,7 @@ impl Default for Prefs {
             compress_on_save: false,
             increment_on_save: false,
             zoom_extents_on_import: true,
+            reload_textures_on_change: true,
             render_log: false,
             render_log_path: None,
             render_log_append: false,
@@ -1184,6 +1206,7 @@ impl Default for Prefs {
             use_environment_alpha: false,
             filter_background: false,
             viewport_antialiasing: 4,
+            utility_sets: Vec::new(),
         }
     }
 }
@@ -1201,7 +1224,7 @@ pub fn tangent_index(t: loom_scene::anim::TangentType) -> usize {
 
 impl Prefs {
     /// Preference names for `Set Preference`, with their current values.
-    pub const NAMES: [&'static str; 87] = [
+    pub const NAMES: [&'static str; 88] = [
         "Auto Backup Enable", "Auto Backup Count", "Auto Backup Interval",
         "Scene Undo Levels", "Reference Coordinate System Constant", "Auto Window/Crossing by Direction", "Paint Selection Brush Size",
         "Spinner Precision", "Spinner Snap", "Spinner Use Snap", "Spinner Wrap Cursor", "Viewport Tooltips", "Show Cross Hair Cursor",
@@ -1210,7 +1233,7 @@ impl Prefs {
         "Scale Size", "Rotation Increment", "Space Locks Selection", "Local Center During Animate", "Recent Files in File Menu", "Keep Creating",
         "Grid Nudge Distance", "Floating Windows as OS Windows", "Display World Axis", "Mask Viewport to Safe Region", "Zoom About Mouse Point Orthographic", "Zoom About Mouse Point Perspective",
         "Right Click Menu over Selected Only", "Wheel Zoom Increment", "Large Toolbar Buttons", "Flyout Time", "Topology Dependence Warning", "Backup on Save",
-        "Increment on Save", "Zoom Extents on Import", "Move Gizmo Relative Size", "Rotate Gizmo Relative Size", "Move Plane Handles",
+        "Increment on Save", "Zoom Extents on Import", "Reload Textures on Change", "Move Gizmo Relative Size", "Rotate Gizmo Relative Size", "Move Plane Handles",
         "Scale Uniform Handle Size", "Scale 2-Axis Handle Size", "Uniform 2-Axis Scaling",
         "Ghosting Frames", "Ghosting Nth Frame", "Ghosting Mode", "Ghosting Frame Numbers",
         "Rotation Method", "Planar Angle Threshold", "Move/Rotate Projection", "Persp Sens",
@@ -1294,6 +1317,7 @@ impl Prefs {
             "Compress on Save" => b(self.compress_on_save),
             "Increment on Save" => b(self.increment_on_save),
             "Zoom Extents on Import" => b(self.zoom_extents_on_import),
+            "Reload Textures on Change" => b(self.reload_textures_on_change),
             "Transform Gizmos" => b(self.gizmos.enabled),
             "Show Axis Labels" => b(self.gizmos.show_axis_labels),
             "Allow Multiple Gizmos" => b(self.gizmos.allow_multiple),
@@ -1409,6 +1433,7 @@ impl Prefs {
             "Compress on Save" => self.compress_on_save = on,
             "Increment on Save" => self.increment_on_save = on,
             "Zoom Extents on Import" => self.zoom_extents_on_import = on,
+            "Reload Textures on Change" => self.reload_textures_on_change = on,
             "Transform Gizmos" => self.gizmos.enabled = on,
             "Show Axis Labels" => self.gizmos.show_axis_labels = on,
             "Allow Multiple Gizmos" => self.gizmos.allow_multiple = on,
@@ -2141,6 +2166,9 @@ pub struct AppState {
     pub xview: crate::xview::XView,
     /// Utilities panel buttons (Configure Button Sets), by utility name.
     pub utility_buttons: Vec<String>,
+    /// The button set the Utilities panel shows (Sets): a saved set's name
+    /// or the built-in Default.
+    pub utility_set: String,
     pub show_vertices: bool,
     pub show_statistics: bool,
     /// Nodes hidden by Isolate Selection (restored on exit).
@@ -2690,7 +2718,8 @@ impl AppState {
             show_ghosting: false,
             xview: crate::xview::XView::default(),
             // Resource Collector, IFL Manager, Shape Check, Follow/Bank and Batch ProOptimizer are under More... only.
-            utility_buttons: UTILITIES.iter().filter(|s| !matches!(**s, "Resource Collector" | "IFL Manager" | "Shape Check" | "Follow/Bank" | "Batch ProOptimizer")).map(|s| (*s).to_owned()).collect(),
+            utility_buttons: default_utility_buttons(),
+            utility_set: DEFAULT_UTILITY_SET.to_owned(),
             show_vertices: false,
             show_statistics: false,
             isolation: None,

@@ -1749,6 +1749,9 @@ commands! {
     ShowKeyTimesToggle => "Show Key Times Toggle", MainUI, "Views > Show Key Times: frame numbers beside the key points of the shown trajectories.";
     ShowDependenciesToggle => "Show Dependencies Toggle", MainUI, "Views > Show Dependencies: with the Modify panel open, the objects that share the edited object's base object or its current modifier (instances, references) show magenta.";
     SetUtilityButtons => "Set Utility Buttons", Loom, "Configure Button Sets > OK: the utilities the Utilities panel shows as buttons, in order (unknown names are dropped)." { names: Vec<String> };
+    SaveUtilityButtonSet => "Save Utility Button Set", Loom, "Configure Button Sets > Save: keep the buttons `names` as the button set `name` (kept in the settings; a set of that name is replaced) and show it on the Utilities panel." { name: String, names: Vec<String> };
+    DeleteUtilityButtonSet => "Delete Utility Button Set", Loom, "Configure Button Sets > Delete: remove the saved button set `name` (not undoable); the Utilities panel goes back to the Default set when it showed it." { name: String };
+    UseUtilityButtonSet => "Use Utility Button Set", Loom, "Utilities panel > Sets: show the button set `name` (Default: the built-in set)." { name: String };
     TrackBarShowFrameNumbersToggle => "Track Bar Show Frame Numbers Toggle", Loom, "Track bar right-click > Configure > Show Frame Numbers: the frame numbers along the track bar on / off.";
     TrackBarKeyableOnlyToggle => "Track Bar Keyable Tracks Only Toggle", Loom, "Track bar right-click > Filter > Keyable Tracks Only: keys of tracks Track View made not keyable are left off the track bar.";
     TrackBarCollectorKeysToggle => "Track Bar Parameter Collector Keys Toggle", Loom, "Track bar right-click > Filter > Parameter Collector Keys: off, the Parameter Collector's Show / Isolate Keys in Track Bar options leave the track bar alone (it shows the selection's keys).";
