@@ -15,6 +15,7 @@ enum Tab {
     Files,
     GammaLut,
     Rendering,
+    Containers,
     Animation,
     InverseKinematics,
 }
@@ -63,6 +64,7 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
             ui.selectable_value(&mut tab, Tab::Rendering, "Rendering");
             ui.selectable_value(&mut tab, Tab::Animation, "Animation");
             ui.selectable_value(&mut tab, Tab::InverseKinematics, "Inverse Kinematics");
+            ui.selectable_value(&mut tab, Tab::Containers, "Containers");
         });
         ui.separator();
         match tab {
@@ -171,6 +173,20 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
                 });
             }
             Tab::GammaLut => gamma_tab(ui, app),
+            Tab::Containers => {
+                ui.group(|ui| {
+                    ui.label(egui::RichText::new("Status").strong());
+                    ui.label("Display Status in Viewports:");
+                    let cur = app.state.prefs.container_status_display;
+                    ui.horizontal(|ui| {
+                        for (v, label) in [(0u8, "Always"), (1, "Never"), (2, "Per Container")] {
+                            if ui.radio(cur == v, label).clicked() {
+                                set(app, "Container Display Status in Viewports", v as f64);
+                            }
+                        }
+                    });
+                });
+            }
             Tab::Rendering => {
                 ui.group(|ui| {
                     ui.label(egui::RichText::new("Output File Sequencing").strong());

@@ -450,8 +450,18 @@ pub fn helper_labels(state: &AppState, id: NodeId) -> Vec<(Vec3, String)> {
         ObjectKind::Dummy { display, show_name, constant_screen_size, .. } => {
             let world = state.scene.world_matrix(id);
             let mut out = Vec::new();
-            if show_name.get() {
-                out.push((world.w_axis.truncate(), node.name.clone()));
+            // A container's status (Display > Status, or Preferences >
+            // Containers > Display Status in Viewports: Always / Never).
+            let status = node.container.as_ref().filter(|c| match state.prefs.container_status_display {
+                0 => true,
+                1 => false,
+                _ => c.display_status,
+            });
+            match (show_name.get(), status) {
+                (true, Some(c)) => out.push((world.w_axis.truncate(), format!("{}\n{}", node.name, c.status()))),
+                (true, None) => out.push((world.w_axis.truncate(), node.name.clone())),
+                (false, Some(c)) => out.push((world.w_axis.truncate(), c.status().to_owned())),
+                (false, None) => {}
             }
             // Axis letters at the tripod tips (a screen-sized tripod has no fixed world tips).
             if display.get() == 3 && !constant_screen_size.get() {

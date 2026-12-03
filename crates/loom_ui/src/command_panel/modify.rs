@@ -655,6 +655,19 @@ fn custom_attributes_and_container_rollouts(ui: &mut egui::Ui, app: &mut LoomApp
                     let _ = app.dispatch(Command::ReloadContainer { id: Some(id.0) });
                 }
             });
+            // Display: the container's name and status in the viewports.
+            ui.label(egui::RichText::new("Display").strong());
+            ui.horizontal(|ui| {
+                let show_name = app.state.scene.node(id).and_then(|n| n.object.parameters().into_iter().find(|(k, _)| *k == "Show Name").map(|(_, v)| v.as_f64() != 0.0)).unwrap_or(false);
+                let mut name = show_name;
+                if ui.checkbox(&mut name, "Name").changed() {
+                    let _ = app.dispatch(Command::SetParameter { id: id.0, name: "Show Name".into(), value: if name { 1.0 } else { 0.0 } });
+                }
+                let mut status = c.display_status;
+                if ui.checkbox(&mut status, "Status").changed() {
+                    let _ = app.dispatch(Command::SetContainerDisplayStatus { id: Some(id.0), on: status });
+                }
+            });
             // Local Content: Add / Remove list the objects that can go in or out.
             let scene = &app.state.scene;
             let outside: Vec<(u64, String)> = scene.nodes().filter(|n| n.id != id && !scene.ancestors(n.id).contains(&id) && !scene.ancestors(id).contains(&n.id)).map(|n| (n.id.0, n.name.clone())).collect();

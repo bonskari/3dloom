@@ -231,3 +231,40 @@ fn preferences_reload_textures_on_change() {
     assert!(c[2] > 0.9 && c[1] < 0.1, "still blue: {c:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A container's Display group (Modify panel): Name and Status show its
+/// name and status (Unsaved, Open, Closed, Unloaded) in the viewports;
+/// Preferences > Containers > Display Status in Viewports shows every
+/// container's status (Always), none (Never) or each one's own (Per Container).
+#[test]
+fn container_display_status_and_its_preference() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
+    h.cmd(Command::CreateContainer { name: None, path: None });
+    let c = *h.app.state.selection.iter().next().unwrap();
+    let name = h.app.state.scene.node(c).unwrap().name.clone();
+    let labels = |h: &Harness| loom_commands::helpers::helper_labels(&h.app.state, c).into_iter().map(|(_, t)| t).collect::<Vec<_>>();
+    assert!(labels(&h).is_empty(), "no label by default");
+    assert_eq!(h.app.state.prefs.container_status_display, 2, "Per Container");
+    h.app.panel_tab = crate::Tab::Modify;
+    h.frames(2);
+    h.click(h.find(Role::CheckBox, "Status").center());
+    h.frames(2);
+    assert!(h.app.state.scene.node(c).unwrap().container.as_ref().unwrap().display_status);
+    assert_eq!(labels(&h), vec!["Unsaved".to_owned()]);
+    h.click(h.find(Role::CheckBox, "Name").center());
+    h.frames(2);
+    assert_eq!(labels(&h), vec![format!("{name}\nUnsaved")]);
+    assert!(!h.text_rects(&format!("{name}\nUnsaved")).is_empty(), "drawn in the viewports");
+    prefs_tab(&mut h, "Containers");
+    h.click(h.find(Role::RadioButton, "Never").center());
+    h.frames(2);
+    assert_eq!(h.app.state.prefs.container_status_display, 1);
+    assert_eq!(labels(&h), vec![name.clone()], "Never: the name only");
+    h.click(h.find(Role::RadioButton, "Always").center());
+    h.click(h.find(Role::Button, "OK").center());
+    h.cmd(Command::SetContainerDisplayStatus { id: Some(c.0), on: false });
+    h.cmd(Command::SetParameter { id: c.0, name: "Show Name".into(), value: 0.0 });
+    assert_eq!(labels(&h), vec!["Unsaved".to_owned()], "Always: shown whatever the container says");
+}

@@ -1097,6 +1097,9 @@ pub struct Prefs {
     pub viewport_antialiasing: u32,
     /// Utilities > Configure Button Sets: the saved button sets.
     pub utility_sets: Vec<UtilitySet>,
+    /// Containers > Display Status in Viewports: 0 Always, 1 Never, 2 Per
+    /// Container (each container's Display > Status; this build's default).
+    pub container_status_display: u8,
 }
 
 /// A saved Utilities panel button set.
@@ -1207,6 +1210,7 @@ impl Default for Prefs {
             filter_background: false,
             viewport_antialiasing: 4,
             utility_sets: Vec::new(),
+            container_status_display: 2,
         }
     }
 }
@@ -1224,7 +1228,7 @@ pub fn tangent_index(t: loom_scene::anim::TangentType) -> usize {
 
 impl Prefs {
     /// Preference names for `Set Preference`, with their current values.
-    pub const NAMES: [&'static str; 88] = [
+    pub const NAMES: [&'static str; 89] = [
         "Auto Backup Enable", "Auto Backup Count", "Auto Backup Interval",
         "Scene Undo Levels", "Reference Coordinate System Constant", "Auto Window/Crossing by Direction", "Paint Selection Brush Size",
         "Spinner Precision", "Spinner Snap", "Spinner Use Snap", "Spinner Wrap Cursor", "Viewport Tooltips", "Show Cross Hair Cursor",
@@ -1233,7 +1237,7 @@ impl Prefs {
         "Scale Size", "Rotation Increment", "Space Locks Selection", "Local Center During Animate", "Recent Files in File Menu", "Keep Creating",
         "Grid Nudge Distance", "Floating Windows as OS Windows", "Display World Axis", "Mask Viewport to Safe Region", "Zoom About Mouse Point Orthographic", "Zoom About Mouse Point Perspective",
         "Right Click Menu over Selected Only", "Wheel Zoom Increment", "Large Toolbar Buttons", "Flyout Time", "Topology Dependence Warning", "Backup on Save",
-        "Increment on Save", "Zoom Extents on Import", "Reload Textures on Change", "Move Gizmo Relative Size", "Rotate Gizmo Relative Size", "Move Plane Handles",
+        "Increment on Save", "Zoom Extents on Import", "Reload Textures on Change", "Container Display Status in Viewports", "Move Gizmo Relative Size", "Rotate Gizmo Relative Size", "Move Plane Handles",
         "Scale Uniform Handle Size", "Scale 2-Axis Handle Size", "Uniform 2-Axis Scaling",
         "Ghosting Frames", "Ghosting Nth Frame", "Ghosting Mode", "Ghosting Frame Numbers",
         "Rotation Method", "Planar Angle Threshold", "Move/Rotate Projection", "Persp Sens",
@@ -1318,6 +1322,7 @@ impl Prefs {
             "Increment on Save" => b(self.increment_on_save),
             "Zoom Extents on Import" => b(self.zoom_extents_on_import),
             "Reload Textures on Change" => b(self.reload_textures_on_change),
+            "Container Display Status in Viewports" => self.container_status_display as f64,
             "Transform Gizmos" => b(self.gizmos.enabled),
             "Show Axis Labels" => b(self.gizmos.show_axis_labels),
             "Allow Multiple Gizmos" => b(self.gizmos.allow_multiple),
@@ -1434,6 +1439,7 @@ impl Prefs {
             "Increment on Save" => self.increment_on_save = on,
             "Zoom Extents on Import" => self.zoom_extents_on_import = on,
             "Reload Textures on Change" => self.reload_textures_on_change = on,
+            "Container Display Status in Viewports" => self.container_status_display = v.clamp(0.0, 2.0).round() as u8,
             "Transform Gizmos" => self.gizmos.enabled = on,
             "Show Axis Labels" => self.gizmos.show_axis_labels = on,
             "Allow Multiple Gizmos" => self.gizmos.allow_multiple = on,

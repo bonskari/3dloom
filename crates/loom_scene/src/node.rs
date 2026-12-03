@@ -2362,6 +2362,26 @@ pub struct ContainerInfo {
     pub open: bool,
     pub unloaded: bool,
     pub saved_children: Vec<Node>,
+    /// Display > Status: the container's status shows beside it in the
+    /// viewports (Preferences > Containers can show or hide every one).
+    #[serde(default)]
+    pub display_status: bool,
+}
+
+impl ContainerInfo {
+    /// The status the viewports show: Unloaded, Unsaved (no definition
+    /// file yet), Open or Closed.
+    pub fn status(&self) -> &'static str {
+        if self.unloaded {
+            "Unloaded"
+        } else if self.path.is_empty() {
+            "Unsaved"
+        } else if self.open {
+            "Open"
+        } else {
+            "Closed"
+        }
+    }
 }
 
 /// Bone Tools > Object Properties of an object that is not a bone: with
