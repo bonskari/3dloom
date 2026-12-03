@@ -99,7 +99,7 @@ fn preferences_gamma_affect_color_selectors_and_material_editor() {
     h.frames(2);
     assert!(h.app.state.scene.render.gamma.affect_material_editor, "OK keeps them");
     // Correction off: nothing is changed whatever the switches say.
-    h.cmd(Command::GammaSettings { enabled: Some(false), output_gamma: None, override_gamma: None, use_system: None, display_gamma: None, affect_color_selectors: None, affect_material_editor: None });
+    h.cmd(Command::GammaSettings { enabled: Some(false), output_gamma: None, override_gamma: None, use_system: None, display_gamma: None, affect_color_selectors: None, affect_material_editor: None, input_gamma: None });
     assert_eq!(crate::color_selector::shown(&h.ctx, [128; 3]), egui::Color32::from_gray(128));
 }
 

@@ -621,7 +621,7 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             set_settings(state, "Render Output Setup", s)?;
             Ok(serde_json::to_value(&state.scene.render.output_format).unwrap_or(Value::Null))
         }
-        C::GammaSettings { enabled, output_gamma, override_gamma, use_system, display_gamma, affect_color_selectors, affect_material_editor } => {
+        C::GammaSettings { enabled, output_gamma, override_gamma, use_system, display_gamma, affect_color_selectors, affect_material_editor, input_gamma } => {
             let mut s = state.scene.render.clone();
             let g = &mut s.gamma;
             if let Some(v) = enabled {
@@ -645,9 +645,17 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             if let Some(v) = affect_material_editor {
                 g.affect_material_editor = v;
             }
+            if let Some(v) = input_gamma {
+                g.input = ranged("input gamma", v, 0.1, 5.0)?;
+            }
+            let bitmaps = s.gamma != state.scene.render.gamma;
             set_settings(state, "Gamma and LUT", s)?;
+            if bitmaps {
+                // The bitmaps are read for the new gamma.
+                state.mesh_dirty = true;
+            }
             let g = &state.scene.render.gamma;
-            Ok(json!({ "enabled": g.enabled, "output_gamma": g.output, "override_gamma": g.override_output, "applied": g.output_gamma(), "display_gamma": g.display, "affect_color_selectors": g.affect_color_selectors, "affect_material_editor": g.affect_material_editor }))
+            Ok(json!({ "enabled": g.enabled, "output_gamma": g.output, "override_gamma": g.override_output, "applied": g.output_gamma(), "display_gamma": g.display, "affect_color_selectors": g.affect_color_selectors, "affect_material_editor": g.affect_material_editor, "input_gamma": g.input }))
         }
         C::OutputSizeFormat { format, aperture_width } => {
             let mut s = state.scene.render.clone();

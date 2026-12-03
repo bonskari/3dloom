@@ -2366,6 +2366,10 @@ pub struct ContainerInfo {
     /// viewports (Preferences > Containers can show or hide every one).
     #[serde(default)]
     pub display_status: bool,
+    /// Display > Expand Bounding Box: the selected container's bounding
+    /// box takes in its contents, not only the helper.
+    #[serde(default)]
+    pub expand_bounding_box: bool,
 }
 
 impl ContainerInfo {

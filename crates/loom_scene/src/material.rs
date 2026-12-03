@@ -306,6 +306,25 @@ pub struct Map {
     /// Bitmap Parameters: where the output's alpha and RGB come from.
     #[serde(default)]
     pub channels: BitmapChannels,
+    /// Select Bitmap Image File > Gamma: how the image's gamma is read.
+    #[serde(default)]
+    pub gamma: BitmapGamma,
+    /// The power the image's (display-encoded) values are raised to for
+    /// its gamma, resolved from `gamma` and Preferences > Gamma and LUT by
+    /// `Scene::node_surfaces` (None: read as stored).
+    #[serde(skip)]
+    pub gamma_power: Option<f32>,
+}
+
+/// Select Bitmap Image File > Gamma group: the image's own gamma (the one
+/// its file holds, else the system Input Gamma), the system default
+/// (Preferences > Gamma and LUT > Input Gamma) or an override.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub enum BitmapGamma {
+    Own,
+    #[default]
+    System,
+    Override(f32),
 }
 
 /// Bitmap Parameters: Filtering, Mono Channel Output, Alpha Source, RGB
@@ -451,6 +470,8 @@ impl Map {
             extra_maps: Vec::new(),
             time: BitmapTime::default(),
             channels: BitmapChannels::default(),
+            gamma: BitmapGamma::default(),
+            gamma_power: None,
         };
         map.init_more();
         map
@@ -1710,6 +1731,25 @@ pub enum Split {
 }
 
 impl Surface {
+    /// Every map of the surface (with their component maps and the split
+    /// surfaces' maps), mutably.
+    pub fn for_each_map_mut(&mut self, f: &mut dyn FnMut(&mut Map)) {
+        fn walk(map: &mut Map, f: &mut dyn FnMut(&mut Map)) {
+            f(map);
+            for s in map.sub_maps.iter_mut().chain(map.extra_maps.iter_mut()).flatten() {
+                walk(s, f);
+            }
+        }
+        for m in [&mut self.diffuse_map, &mut self.opacity_map, &mut self.bump_map, &mut self.specular_level_map, &mut self.glossiness_map, &mut self.displacement_map, &mut self.ambient_map, &mut self.self_illum_map].into_iter().flatten() {
+            walk(m, f);
+        }
+        match self.split.as_deref_mut() {
+            Some(Split::TopBottom { bottom, .. }) => bottom.for_each_map_mut(f),
+            Some(Split::DoubleSided { back }) => back.for_each_map_mut(f),
+            None => {}
+        }
+    }
+
     /// A disabled or missing sub-material: black, as the reference renders it.
     pub fn black() -> Self {
         let mut s = Self::from_standard(&StandardMaterial::new(""));

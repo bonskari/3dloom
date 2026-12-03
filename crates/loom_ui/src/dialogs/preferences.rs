@@ -401,9 +401,9 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
                     }
                 }
                 let g = &app.state.scene.render.gamma;
-                if g.enabled != gamma_was.enabled || g.display != gamma_was.display || g.output != gamma_was.output || g.affect_color_selectors != gamma_was.affect_color_selectors || g.affect_material_editor != gamma_was.affect_material_editor {
+                if g.enabled != gamma_was.enabled || g.display != gamma_was.display || g.output != gamma_was.output || g.affect_color_selectors != gamma_was.affect_color_selectors || g.affect_material_editor != gamma_was.affect_material_editor || g.input != gamma_was.input {
                     let w = &gamma_was;
-                    let _ = app.dispatch(Command::GammaSettings { enabled: Some(w.enabled), output_gamma: Some(w.output), override_gamma: None, use_system: None, display_gamma: Some(w.display), affect_color_selectors: Some(w.affect_color_selectors), affect_material_editor: Some(w.affect_material_editor) });
+                    let _ = app.dispatch(Command::GammaSettings { enabled: Some(w.enabled), output_gamma: Some(w.output), override_gamma: None, use_system: None, display_gamma: Some(w.display), affect_color_selectors: Some(w.affect_color_selectors), affect_material_editor: Some(w.affect_material_editor), input_gamma: Some(w.input) });
                 }
                 if app.state.prefs.auto_backup_name != snapshot.auto_backup_name {
                     let _ = app.dispatch(Command::SetAutoBackupName { name: snapshot.auto_backup_name.clone() });
@@ -428,10 +428,10 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
 }
 
 /// Gamma and LUT: Enable Gamma/LUT Correction, Display Gamma, Affect Color
-/// Selectors / Material Editor, Output Gamma (saved with the scene).
+/// Selectors / Material Editor, Input and Output Gamma (saved with the scene).
 fn gamma_tab(ui: &mut egui::Ui, app: &mut LoomApp) {
     let g = app.state.scene.render.gamma.clone();
-    let cmd = |enabled, display_gamma, output_gamma, affect_color_selectors, affect_material_editor| Command::GammaSettings { enabled, output_gamma, override_gamma: None, use_system: None, display_gamma, affect_color_selectors, affect_material_editor };
+    let cmd = |enabled, display_gamma, output_gamma, affect_color_selectors, affect_material_editor| Command::GammaSettings { enabled, output_gamma, override_gamma: None, use_system: None, display_gamma, affect_color_selectors, affect_material_editor, input_gamma: None };
     let mut on = g.enabled;
     if ui.checkbox(&mut on, "Enable Gamma/LUT Correction").changed() {
         let _ = app.dispatch(cmd(Some(on), None, None, None, None));
@@ -465,6 +465,15 @@ fn gamma_tab(ui: &mut egui::Ui, app: &mut LoomApp) {
             });
             ui.group(|ui| {
                 ui.label(egui::RichText::new("Bitmap Files").strong());
+                ui.horizontal(|ui| {
+                    ui.label("Input Gamma:");
+                    let mut v = g.input;
+                    let r = ui.add(crate::spinner::spin(&mut v, 0.1..=5.0f32).speed(0.01).fixed_decimals(2));
+                    merge_drag(app, &r);
+                    if r.changed() {
+                        let _ = app.dispatch(Command::GammaSettings { enabled: None, output_gamma: None, override_gamma: None, use_system: None, display_gamma: None, affect_color_selectors: None, affect_material_editor: None, input_gamma: Some(v) });
+                    }
+                });
                 ui.horizontal(|ui| {
                     ui.label("Output Gamma:");
                     let mut v = g.output;

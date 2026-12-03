@@ -668,6 +668,21 @@ fn custom_attributes_and_container_rollouts(ui: &mut egui::Ui, app: &mut LoomApp
                     let _ = app.dispatch(Command::SetContainerDisplayStatus { id: Some(id.0), on: status });
                 }
             });
+            let mut expand = c.expand_bounding_box;
+            if ui.checkbox(&mut expand, "Expand Bounding Box").changed() {
+                let _ = app.dispatch(Command::SetContainerExpandBoundingBox { id: Some(id.0), on: expand });
+            }
+            // Icon: the size of the container's helper.
+            if let Some(loom_scene::ObjectKind::Dummy { size, .. }) = app.state.scene.node(id).map(|n| &n.object) {
+                let mut v = size.get();
+                ui.horizontal(|ui| {
+                    ui.label("Icon:");
+                    let r = ui.add(crate::length_drag_value(&app.state.units, app.state.prefs.spinner_precision, &mut v, 0.001..=f32::MAX, 0.5));
+                    if r.changed() {
+                        let _ = app.dispatch(Command::SetParameter { id: id.0, name: "Size".into(), value: v as f64 });
+                    }
+                });
+            }
             // Local Content: Add / Remove list the objects that can go in or out.
             let scene = &app.state.scene;
             let outside: Vec<(u64, String)> = scene.nodes().filter(|n| n.id != id && !scene.ancestors(n.id).contains(&id) && !scene.ancestors(id).contains(&n.id)).map(|n| (n.id.0, n.name.clone())).collect();

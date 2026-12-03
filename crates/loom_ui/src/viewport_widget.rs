@@ -3337,6 +3337,15 @@ pub(crate) fn selection_bracket_boxes(app: &LoomApp) -> Vec<(Vec3, Vec3)> {
                 boxes.push(b);
             }
         }
+        // A container's box: its helper, with Expand Bounding Box its contents too.
+        if let Some(c) = &n.container {
+            let world = app.state.scene.world_matrix(*id);
+            let h = n.object.dummy_extents().unwrap_or(Vec3::ZERO) * 0.5;
+            let corners = (0..8).map(|i| world.transform_point3(Vec3::new(if i & 1 == 0 { -h.x } else { h.x }, if i & 2 == 0 { -h.y } else { h.y }, if i & 4 == 0 { -h.z } else { h.z })));
+            let helper = corners.fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |b, p| (b.0.min(p), b.1.max(p)));
+            let contents = if c.expand_bounding_box { app.state.scene.descendants(*id) } else { Vec::new() };
+            boxes.push(contents.into_iter().filter_map(drawn).fold(helper, |a, b| (a.0.min(b.0), a.1.max(b.1))));
+        }
     }
     for (i, (id, _)) in app.world_meshes().iter().enumerate() {
         if !app.state.selection.contains(id) {

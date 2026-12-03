@@ -463,3 +463,50 @@ fn ram_player_configuration_resizes_and_splits_the_alpha() {
     let r = ok(&mut s, "RAM Player Open", json!({ "channel": 0, "path": p.to_string_lossy() }));
     assert_eq!((r["width"].as_u64(), r["height"].as_u64()), (Some(40), Some(20)));
 }
+
+/// Preferences > Gamma and LUT > Input Gamma (default 2.2) and each
+/// bitmap's Gamma (Select Bitmap Image File): with correction on, the
+/// objects' bitmaps are read with the system gamma, the file's own (a PNG's
+/// gAMA) or an override; off, as stored. One undo step each.
+#[test]
+fn input_gamma_reads_bitmaps() {
+    let d = tmp("input-gamma");
+    // A PNG holding gamma 1.0 (gAMA 100000).
+    let p = d.join("own.png");
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([128, 128, 128, 255])).save(&p).unwrap();
+    let mut bytes = std::fs::read(&p).unwrap();
+    let mut gama = 4u32.to_be_bytes().to_vec();
+    gama.extend_from_slice(b"gAMA");
+    gama.extend_from_slice(&100_000u32.to_be_bytes());
+    gama.extend_from_slice(&[0; 4]);
+    bytes.splice(33..33, gama);
+    std::fs::write(&p, bytes).unwrap();
+    let mut s = AppState::new();
+    execute(&mut s, Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] }).unwrap();
+    let id = *s.selection.iter().next().unwrap();
+    ok(&mut s, "Set Material Map", json!({ "map": "Diffuse Color", "path": p.to_str().unwrap() }));
+    execute(&mut s, Command::AssignMaterialToSelection).unwrap();
+    let power = |s: &AppState| match s.scene.node_surfaces(id) {
+        Some(loom_scene::material::Surfaces::Single(x)) => x.diffuse_map.as_ref().expect("the bitmap").gamma_power,
+        _ => panic!("one surface"),
+    };
+    assert_eq!(s.scene.render.gamma.input, 2.2, "the reference's default");
+    assert_eq!(s.scene.slot_material(0).diffuse_map.unwrap().gamma, loom_scene::material::BitmapGamma::System, "the system default");
+    ok(&mut s, "Gamma and LUT Settings", json!({ "input_gamma": 1.0 }));
+    assert_eq!(power(&s), None, "correction off: read as stored");
+    ok(&mut s, "Gamma and LUT Settings", json!({ "enabled": true }));
+    assert!((power(&s).unwrap() - 1.0 / 2.2).abs() < 1e-4, "input gamma 1.0");
+    ok(&mut s, "Gamma and LUT Settings", json!({ "input_gamma": 2.2 }));
+    assert_eq!(power(&s), None, "2.2: as stored");
+    let undo = s.undo.len();
+    ok(&mut s, "Set Bitmap Gamma", json!({ "map": "Diffuse Color", "gamma": "override", "value": 1.8 }));
+    assert_eq!(s.undo.len(), undo + 1);
+    assert!((power(&s).unwrap() - 1.8 / 2.2).abs() < 1e-4, "the override");
+    ok(&mut s, "Set Bitmap Gamma", json!({ "map": "Diffuse Color", "gamma": "own" }));
+    assert!((power(&s).unwrap() - 1.0 / 2.2).abs() < 1e-3, "the file's own gamma 1.0");
+    let r = execute_json(&mut s, &json!({ "cmd": "Set Bitmap Gamma", "args": { "map": "Diffuse Color", "gamma": "override", "value": 9.0 } }));
+    assert_eq!(r["ok"], false, "0.1 to 5");
+    execute(&mut s, Command::UndoSceneOperation).unwrap();
+    assert!((power(&s).unwrap() - 1.8 / 2.2).abs() < 1e-4, "undone to the override");
+    let _ = std::fs::remove_dir_all(&d);
+}

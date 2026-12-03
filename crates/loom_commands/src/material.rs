@@ -46,6 +46,7 @@ pub fn handles(c: &C) -> bool {
             | C::SetMapBitmap { .. }
             | C::ReloadBitmaps
             | C::SetMaterialMapEnabled { .. }
+            | C::SetBitmapGamma { .. }
             | C::SetMaterialMapAmount { .. }
             | C::CopyMap { .. }
             | C::CopyMaterialToSlot { .. }
@@ -483,6 +484,31 @@ fn for_each_map_mut(m: &mut StandardMaterial, f: &mut dyn FnMut(&mut Map)) {
     }
 }
 
+/// Every bitmap file the scene's materials use (with their sequences' files).
+pub fn bitmap_files(state: &AppState) -> Vec<String> {
+    fn walk(map: &Map, out: &mut Vec<String>) {
+        if map.kind == MapType::Bitmap {
+            for p in std::iter::once(&map.path).chain(map.time.files.iter()) {
+                if !p.is_empty() && !out.contains(p) {
+                    out.push(p.clone());
+                }
+            }
+        }
+        for c in map.components() {
+            walk(c, out);
+        }
+    }
+    let mut out = Vec::new();
+    for m in state.scene.materials.values() {
+        for slot in m.map_slots() {
+            if let Some(map) = m.map(slot) {
+                walk(map, &mut out);
+            }
+        }
+    }
+    out
+}
+
 /// Bitmap/Photometric Path Editor: each bitmap file the materials use,
 /// whether it exists and how many maps use it.
 pub fn bitmap_paths(state: &AppState) -> Vec<Value> {
@@ -717,6 +743,27 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             b.amount = amount.clamp(*range.start(), *range.end());
             Ok(())
         }),
+        C::SetBitmapGamma { map, gamma, value } => {
+            let g = match (gamma.to_ascii_lowercase().as_str(), value) {
+                ("own", _) => loom_scene::material::BitmapGamma::Own,
+                ("system", _) => loom_scene::material::BitmapGamma::System,
+                ("override", Some(v)) if (0.1..=5.0).contains(&v) => loom_scene::material::BitmapGamma::Override(v),
+                ("override", Some(v)) => return Err(format!("override gamma {v}: 0.1 to 5")),
+                ("override", None) => return Err("override needs a value".into()),
+                (other, _) => return Err(format!("gamma \"{other}\": own, system or override")),
+            };
+            let set = |b: &mut Map| -> Result<(), String> {
+                if b.kind != MapType::Bitmap {
+                    return Err("the map is not a Bitmap".into());
+                }
+                b.gamma = g;
+                Ok(())
+            };
+            match map {
+                Some(map) => edit(state, None, "Bitmap Gamma", |m| set(m.map_slot_mut(&map)?.as_mut().ok_or_else(|| format!("no map in {map}"))?)),
+                None => edit_map(state, "Bitmap Gamma", set),
+            }
+        }
         C::SetMaterialMapEnabled { map, enabled } => edit(state, None, "Material Map", |m| {
             let b = m.map_slot_mut(&map)?.as_mut().ok_or_else(|| format!("no map in {map}"))?;
             b.enabled = enabled;

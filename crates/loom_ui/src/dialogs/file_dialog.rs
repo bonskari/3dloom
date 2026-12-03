@@ -16,6 +16,9 @@ struct St {
     /// The "Look in" field while it is being typed (Enter applies it).
     dir_text: String,
     name: String,
+    /// Select Bitmap Image File > Gamma: 0 Use image's own gamma, 1 Use
+    /// system default gamma, 2 Override, and the override's value.
+    gamma: (u8, f32),
 }
 
 /// A system dialog running on its own thread; the inner Option fills in when it returns
@@ -290,8 +293,9 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, dialog: Dialog, open: &mut b
     let id = egui::Id::new("file_dialog");
     let mut st: St = ctx.data(|d| d.get_temp(id)).unwrap_or_else(|| {
         let (dir, name) = defaults(app, dialog, ext);
-        St { dir_text: dir.to_string_lossy().into_owned(), dir, name }
+        St { dir_text: dir.to_string_lossy().into_owned(), dir, name, gamma: (1, loom_scene::render::DISPLAY_GAMMA) }
     });
+    let bitmap = matches!(dialog, Dialog::MaterialMap { .. } | Dialog::MaterialBitmap);
     let mut done = false;
     let mut chosen: Option<PathBuf> = None;
     egui::Window::new(title).open(open).resizable(true).default_width(520.0).show(ctx, |ui| {
@@ -368,6 +372,20 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, dialog: Dialog, open: &mut b
                 }
             }
         });
+        if bitmap {
+            // Gamma group: available while Gamma/LUT Correction is on.
+            ui.add_enabled_ui(app.state.scene.render.gamma.enabled, |ui| {
+                ui.group(|ui| {
+                    ui.label("Gamma");
+                    ui.radio_value(&mut st.gamma.0, 0, "Use image's own gamma");
+                    ui.radio_value(&mut st.gamma.0, 1, "Use system default gamma");
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut st.gamma.0, 2, "Override");
+                        ui.add_enabled(st.gamma.0 == 2, crate::spinner::spin(&mut st.gamma.1, 0.1..=5.0f32).speed(0.01).fixed_decimals(2));
+                    });
+                });
+            });
+        }
         ui.horizontal(|ui| {
             if ui.add_enabled(!st.name.trim().is_empty(), egui::Button::new(ok_label)).clicked() {
                 chosen = Some(st.dir.join(st.name.trim()));
@@ -378,7 +396,26 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, dialog: Dialog, open: &mut b
         });
     });
     if let Some(path) = chosen {
-        if apply(ctx, app, dialog, path) {
+        // The file and its Gamma choice are one undo step.
+        let gamma = (bitmap && app.state.scene.render.gamma.enabled).then_some(st.gamma);
+        if gamma.is_some() {
+            app.state.undo.begin("Select Bitmap Image File");
+        }
+        let applied = apply(ctx, app, dialog, path);
+        if let (true, Some((choice, value))) = (applied, gamma) {
+            let map = match dialog {
+                Dialog::MaterialMap { channel } => loom_scene::material::MAP_CHANNELS.get(channel as usize).map(|(n, _)| (*n).to_owned()),
+                _ => None,
+            };
+            let gamma = ["own", "system", "override"][choice.min(2) as usize].to_owned();
+            if let Err(e) = app.dispatch(Command::SetBitmapGamma { map, gamma, value: (choice == 2).then_some(value) }) {
+                app.state.status_prompt = e;
+            }
+        }
+        if gamma.is_some() {
+            app.state.undo.end();
+        }
+        if applied {
             done = true;
         } else if app.state.dialog != Some(dialog) {
             // Another dialog took over (Merge's object list, the FBX / OBJ options).

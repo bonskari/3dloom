@@ -579,12 +579,20 @@ fn environment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             c = vec4(max(0.5 + (u - 0.5) * env.grade.y, vec3(0.0)) * cover * env.grade.x, c.a);
         }
     }
-    if env.grade.w > 0.0 && c.a > 0.0 {
-        // Display Gamma on the unpremultiplied colour.
-        let u = max(c.rgb / c.a, vec3(0.0));
-        c = vec4(pow(u, vec3(env.grade.w)) * c.a, c.a);
-    }
     return c;
+}
+
+// Display Gamma, after tonemapping: the shown (unpremultiplied) colour
+// raised to the view's power.
+@fragment
+fn display_gamma(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let c = textureLoad(color_texture, vec2<i32>(in.position.xy), 0);
+    let cover = select(c.a, 1.0, env.background.w > 0.5);
+    if cover <= 0.0 {
+        return c;
+    }
+    let u = max(c.rgb / cover, vec3(0.0));
+    return vec4(pow(u, vec3(env.grade.w)) * cover, c.a);
 }
 
 // Blur radius in pixels at view depth `d` for focal loss `loss`: none

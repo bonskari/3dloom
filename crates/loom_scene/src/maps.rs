@@ -248,7 +248,60 @@ pub fn eval_ctx(map: &Map, ctx: &Ctx, images: &Images) -> [f32; 4] {
 
 /// A Bitmap the GPU can sample as it is (no cropping, mirroring or Output change).
 pub fn is_plain_bitmap(map: &Map) -> bool {
-    map.kind == MapType::Bitmap && !map.crop.apply && !map.coords.mirror[0] && !map.coords.mirror[1] && map.output == crate::map_params::MapOutput::default() && map.channels.plain()
+    map.kind == MapType::Bitmap && !map.crop.apply && !map.coords.mirror[0] && !map.coords.mirror[1] && map.output == crate::map_params::MapOutput::default() && map.channels.plain() && map.gamma_power.is_none()
+}
+
+/// The gamma an image file holds, if its format stores one: a PNG's gAMA
+/// chunk, a Targa's extension area Gamma Value.
+pub fn file_gamma(path: &std::path::Path) -> Option<f32> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+    match ext.as_str() {
+        "png" => {
+            let mut sig = [0u8; 8];
+            f.read_exact(&mut sig).ok()?;
+            // gAMA comes before the image data: 100000 × 1 / gamma.
+            loop {
+                let mut head = [0u8; 8];
+                f.read_exact(&mut head).ok()?;
+                let len = be(&head[..4]);
+                match &head[4..] {
+                    b"gAMA" => {
+                        let mut v = [0u8; 4];
+                        f.read_exact(&mut v).ok()?;
+                        let v = be(&v);
+                        return (v > 0).then(|| 100_000.0 / v as f32);
+                    }
+                    b"IDAT" | b"IEND" => return None,
+                    _ => {
+                        f.seek(SeekFrom::Current(len as i64 + 4)).ok()?;
+                    }
+                }
+            }
+        }
+        "tga" => {
+            // The file's footer points at the extension area; its Gamma
+            // Value (numerator, denominator; 0 denominator: none) is 478 bytes in.
+            let mut foot = [0u8; 26];
+            f.seek(SeekFrom::End(-26)).ok()?;
+            f.read_exact(&mut foot).ok()?;
+            if &foot[8..24] != b"TRUEVISION-XFILE" {
+                return None;
+            }
+            let at = u32::from_le_bytes([foot[0], foot[1], foot[2], foot[3]]);
+            if at == 0 {
+                return None;
+            }
+            let mut v = [0u8; 4];
+            f.seek(SeekFrom::Start(at as u64 + 478)).ok()?;
+            f.read_exact(&mut v).ok()?;
+            let (n, d) = (u16::from_le_bytes([v[0], v[1]]), u16::from_le_bytes([v[2], v[3]]));
+            (d > 0 && n > 0).then(|| n as f32 / d as f32)
+        }
+        _ => None,
+    }
 }
 
 /// The map's mono output at a shaded point (what a mono slot such as
@@ -319,7 +372,12 @@ fn eval_raw(map: &Map, m: [f32; 2], ctx: &Ctx, images: &Images) -> [f32; 4] {
             let f = ctx.footprint;
             let blur = c.blur.max(0.0);
             let ext = [(a.abs() * f[0] + b.abs() * f[1]) * blur * img.width as f32, (d.abs() * f[0] + e.abs() * f[1]) * blur * img.height as f32];
-            let at = |x: f32, y: f32, scale: [f32; 2]| ch.apply(img.sample_filtered(x, y, [ext[0] * scale[0], ext[1] * scale[1]], ch.filtering));
+            // The image's gamma first (its colour, not its alpha).
+            let gamma = |p: [f32; 4]| match map.gamma_power {
+                Some(g) => [p[0].max(0.0).powf(g), p[1].max(0.0).powf(g), p[2].max(0.0).powf(g), p[3]],
+                None => p,
+            };
+            let at = |x: f32, y: f32, scale: [f32; 2]| ch.apply(gamma(img.sample_filtered(x, y, [ext[0] * scale[0], ext[1] * scale[1]], ch.filtering)));
             if !k.apply {
                 return at(x, y, [1.0; 2]);
             }
@@ -522,7 +580,14 @@ pub fn texture_key(map: &Map) -> String {
     m.coords.offset = [0.0; 2];
     m.coords.tiling = [1.0; 2];
     m.coords.angle = 0.0;
-    serde_json::to_string(&m).unwrap_or_default()
+    // The resolved gamma is not saved with the map; it changes the pixels.
+    fn gamma(map: &Map, out: &mut String) {
+        out.push_str(&format!("{:?}", map.gamma_power));
+        map.components().for_each(|c| gamma(c, out));
+    }
+    let mut key = serde_json::to_string(&m).unwrap_or_default();
+    gamma(map, &mut key);
+    key
 }
 
 /// A tangent-space normal map from a bump (height) image: the grey level is
@@ -753,5 +818,73 @@ mod tests {
         let px = &n.rgba[(4 + 1) * 4..(4 + 1) * 4 + 3];
         assert!(px[0] < 128 && (px[1] as i32 - 128).abs() <= 1 && px[2] > 128, "{px:?}");
     }
-}
 
+    /// Select Bitmap Image File > Gamma: the image's own gamma is the one
+    /// a PNG (gAMA, 100000 / gamma) or a Targa (extension area Gamma Value)
+    /// holds; other files hold none.
+    #[test]
+    fn file_gamma_of_png_and_targa() {
+        let dir = std::env::temp_dir().join(format!("loom_file_gamma_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let chunk = |kind: &[u8], data: &[u8]| {
+            let mut c = (data.len() as u32).to_be_bytes().to_vec();
+            c.extend_from_slice(kind);
+            c.extend_from_slice(data);
+            c.extend_from_slice(&[0; 4]);
+            c
+        };
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]));
+        png.extend(chunk(b"gAMA", &45455u32.to_be_bytes()));
+        png.extend(chunk(b"IDAT", &[]));
+        let p = dir.join("g.png");
+        std::fs::write(&p, &png).unwrap();
+        assert!((file_gamma(&p).unwrap() - 2.2).abs() < 1e-3);
+        let mut plain = b"\x89PNG\r\n\x1a\n".to_vec();
+        plain.extend(chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]));
+        plain.extend(chunk(b"IDAT", &[]));
+        std::fs::write(&p, &plain).unwrap();
+        assert_eq!(file_gamma(&p), None, "no gAMA chunk");
+        // A Targa: 18-byte header, a 1-pixel image, a 495-byte extension
+        // area with Gamma Value 18/10, the footer.
+        let mut tga = vec![0u8; 18];
+        tga[2] = 2;
+        tga[12] = 1;
+        tga[14] = 1;
+        tga[16] = 32;
+        tga.extend([0u8; 4]);
+        let ext_at = tga.len() as u32;
+        let mut ext = vec![0u8; 495];
+        ext[..2].copy_from_slice(&495u16.to_le_bytes());
+        ext[478..480].copy_from_slice(&18u16.to_le_bytes());
+        ext[480..482].copy_from_slice(&10u16.to_le_bytes());
+        tga.extend(ext);
+        tga.extend(ext_at.to_le_bytes());
+        tga.extend([0u8; 4]);
+        tga.extend(b"TRUEVISION-XFILE.\0");
+        let t = dir.join("g.tga");
+        std::fs::write(&t, &tga).unwrap();
+        assert!((file_gamma(&t).unwrap() - 1.8).abs() < 1e-4);
+        assert_eq!(file_gamma(&dir.join("none.jpg")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A bitmap read with a gamma other than 2.2 has its colours raised to
+    /// gamma / 2.2 (alpha kept), and is no longer a plain GPU texture.
+    #[test]
+    fn bitmap_gamma_power() {
+        let mut m = Map::bitmap("/x/grey.png", 100.0);
+        let mut images = Images::new();
+        load_images(&m, &mut images, &mut |_| Some(Arc::new(Image::new(1, 1, vec![128, 128, 128, 200]))));
+        let plain = eval(&m, [0.5, 0.5], &images);
+        assert!(is_plain_bitmap(&m));
+        let key = texture_key(&m);
+        m.gamma_power = Some(1.0 / 2.2);
+        assert!(!is_plain_bitmap(&m), "baked with its gamma");
+        assert_ne!(texture_key(&m), key, "a texture of its own");
+        let c = eval(&m, [0.5, 0.5], &images);
+        let want = (128.0f32 / 255.0).powf(1.0 / 2.2);
+        assert!((c[0] - want).abs() < 0.01 && c[0] > plain[0], "an input gamma of 1.0 reads the image brighter: {c:?}");
+        assert!((c[3] - plain[3]).abs() < 1e-4, "alpha as stored");
+    }
+}

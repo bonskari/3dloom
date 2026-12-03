@@ -663,6 +663,15 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             commit(state, "Container Display Status", Change::SetNodeProps { id: cid, before: Box::new(before), after: Box::new(after) })?;
             Ok(json!({ "container": cid.0, "display_status": on }))
         }
+        C::SetContainerExpandBoundingBox { id, on } => {
+            let cid = resolve_container_id(state, id.map(NodeId))?;
+            let node = state.scene.node(cid).ok_or_else(|| missing(cid))?;
+            let before = node.props();
+            let mut after = before.clone();
+            after.container.as_mut().ok_or("not a Container")?.expand_bounding_box = on;
+            commit(state, "Container Expand Bounding Box", Change::SetNodeProps { id: cid, before: Box::new(before), after: Box::new(after) })?;
+            Ok(json!({ "container": cid.0, "expand_bounding_box": on }))
+        }
         C::InheritContainer { path } => match path {
             Some(p) => inherit_container(state, p),
             None => {
@@ -1416,6 +1425,7 @@ fn create_container(state: &mut AppState, name: Option<String>, path: Option<Str
         unloaded: false,
         saved_children: Vec::new(),
         display_status: false,
+        expand_bounding_box: false,
     });
     let mut changes = vec![Change::AddNode(node)];
     for &m in &members {
@@ -1489,7 +1499,7 @@ fn inherit_container(state: &mut AppState, path: String) -> Result<Value, String
     let mut doc = crate::file::read(std::path::Path::new(&path))?;
     let head = doc.scene.nodes().find(|n| n.container.is_some() && n.parent.is_none()).map(|n| n.id).ok_or_else(|| format!("{path}: not a container definition"))?;
     if let Some(n) = doc.scene.node_mut(head) {
-        n.container = Some(loom_scene::ContainerInfo { path: path.clone(), open: false, unloaded: false, saved_children: Vec::new(), display_status: false });
+        n.container = Some(loom_scene::ContainerInfo { path: path.clone(), open: false, unloaded: false, saved_children: Vec::new(), display_status: false, expand_bounding_box: false });
     }
     let map = crate::file::merge_map(state, &doc, None, &[], &[], "Inherit Container")?;
     let cid = *map.get(&head).ok_or("the container did not merge")?;

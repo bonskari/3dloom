@@ -504,7 +504,7 @@ fn output_setup(ui: &mut egui::Ui, app: &mut LoomApp, s: &loom_scene::render::Re
         ui.separator();
         ui.label("Gamma");
         let g = &s.gamma;
-        let gamma = |enabled, output_gamma, override_gamma, use_system| Command::GammaSettings { enabled, output_gamma, override_gamma, use_system, display_gamma: None, affect_color_selectors: None, affect_material_editor: None };
+        let gamma = |enabled, output_gamma, override_gamma, use_system| Command::GammaSettings { enabled, output_gamma, override_gamma, use_system, display_gamma: None, affect_color_selectors: None, affect_material_editor: None, input_gamma: None };
         let mut on = g.enabled;
         if ui.checkbox(&mut on, "Enable Gamma Correction").changed() {
             run(app, gamma(Some(on), None, None, None));

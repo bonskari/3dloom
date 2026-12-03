@@ -7,6 +7,9 @@
 //! In an HDR view (Process Background) the pass runs before tonemapping,
 //! so the exposure control processes the background too; otherwise the
 //! main pass has tonemapped already and the background keeps its colour.
+//!
+//! A second node, after tonemapping, applies the viewports' Display Gamma
+//! to the colours as they are shown.
 
 use bevy::app::{App, Plugin};
 use bevy::asset::{weak_handle, Assets, Handle};
@@ -84,7 +87,7 @@ mod uniform {
 
 impl EnvUniform {
     fn environment(&self) -> bool {
-        self.background.w > 0.5 || self.fog_color.iter().any(|c| c.w > 0.5) || self.grade.z > 0.5 || self.grade.w > 0.0 || self.vlight_pos.iter().any(|p| p.w > 0.5)
+        self.background.w > 0.5 || self.fog_color.iter().any(|c| c.w > 0.5) || self.grade.z > 0.5 || self.vlight_pos.iter().any(|p| p.w > 0.5)
     }
 
     fn depth_of_field(&self) -> bool {
@@ -119,6 +122,9 @@ pub struct EnvPassPlugin;
 #[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
 struct EnvPassLabel;
 
+#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
+struct GammaPassLabel;
+
 impl Plugin for EnvPassPlugin {
     fn build(&self, app: &mut App) {
         app.world_mut().resource_mut::<Assets<Shader>>().insert(&SHADER, Shader::from_wgsl(include_str!("env_pass.wgsl"), "loom_bevy/env_pass.wgsl"));
@@ -127,7 +133,9 @@ impl Plugin for EnvPassPlugin {
         render_app
             .init_resource::<SpecializedRenderPipelines<EnvPipeline>>()
             .add_systems(Render, prepare_pipelines.in_set(RenderSet::Prepare))
-            .add_render_graph_node::<ViewNodeRunner<EnvNode>>(Core3d, EnvPassLabel);
+            .add_render_graph_node::<ViewNodeRunner<EnvNode>>(Core3d, EnvPassLabel)
+            .add_render_graph_node::<ViewNodeRunner<GammaNode>>(Core3d, GammaPassLabel)
+            .add_render_graph_edges(Core3d, (Node3d::Tonemapping, GammaPassLabel, Node3d::EndMainPassPostProcessing));
     }
 
     fn finish(&self, app: &mut App) {
@@ -183,6 +191,8 @@ enum Pass {
     Environment,
     DofHorizontal,
     DofVertical,
+    /// Display Gamma, after tonemapping.
+    Gamma,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -215,6 +225,7 @@ impl SpecializedRenderPipeline for EnvPipeline {
                     Pass::Environment => "environment",
                     Pass::DofHorizontal => "dof_horizontal",
                     Pass::DofVertical => "dof_vertical",
+                    Pass::Gamma => "display_gamma",
                 }
                 .into(),
                 targets: vec![Some(ColorTargetState { format: if key.hdr { ViewTarget::TEXTURE_FORMAT_HDR } else { TextureFormat::bevy_default() }, blend: None, write_mask: ColorWrites::ALL })],
@@ -228,6 +239,10 @@ impl SpecializedRenderPipeline for EnvPipeline {
 #[derive(Component)]
 pub struct EnvPipelines(Vec<CachedRenderPipelineId>);
 
+/// The Display Gamma pipeline of a view (none: shown as drawn).
+#[derive(Component)]
+pub struct GammaPipelines(Vec<CachedRenderPipelineId>);
+
 fn prepare_pipelines(mut commands: Commands, cache: Res<PipelineCache>, mut pipelines: ResMut<SpecializedRenderPipelines<EnvPipeline>>, pipeline: Res<EnvPipeline>, views: Query<(Entity, &ExtractedView, &Msaa, &EnvUniform)>) {
     for (entity, view, msaa, uniform) in &views {
         let mut passes = Vec::new();
@@ -237,8 +252,10 @@ fn prepare_pipelines(mut commands: Commands, cache: Res<PipelineCache>, mut pipe
         if uniform.depth_of_field() {
             passes.extend([Pass::DofHorizontal, Pass::DofVertical]);
         }
-        let ids = passes.into_iter().map(|pass| pipelines.specialize(&cache, &pipeline, EnvPipelineKey { hdr: view.hdr, multisampled: *msaa != Msaa::Off, pass })).collect();
-        commands.entity(entity).insert(EnvPipelines(ids));
+        let mut key = |pass| pipelines.specialize(&cache, &pipeline, EnvPipelineKey { hdr: view.hdr, multisampled: *msaa != Msaa::Off, pass });
+        let ids = passes.into_iter().map(&mut key).collect();
+        let gamma = if uniform.grade.w > 0.0 { vec![key(Pass::Gamma)] } else { Vec::new() };
+        commands.entity(entity).insert((EnvPipelines(ids), GammaPipelines(gamma)));
     }
 }
 
@@ -249,6 +266,25 @@ impl ViewNode for EnvNode {
     type ViewQuery = (Read<ViewUniformOffset>, Read<ViewTarget>, Read<ViewDepthTexture>, Read<EnvPipelines>, Read<DynamicUniformIndex<EnvUniform>>, Read<EnvMap>, Read<Msaa>);
 
     fn run<'w>(&self, _graph: &mut RenderGraphContext, ctx: &mut RenderContext<'w>, (view_offset, target, depth, pipelines, env_index, map, msaa): QueryItem<'w, Self::ViewQuery>, world: &'w World) -> Result<(), NodeRunError> {
+        run_passes(&pipelines.0, ctx, view_offset, target, depth, env_index, map, msaa, world)
+    }
+}
+
+#[derive(Default)]
+struct GammaNode;
+
+impl ViewNode for GammaNode {
+    type ViewQuery = (Read<ViewUniformOffset>, Read<ViewTarget>, Read<ViewDepthTexture>, Read<GammaPipelines>, Read<DynamicUniformIndex<EnvUniform>>, Read<EnvMap>, Read<Msaa>);
+
+    fn run<'w>(&self, _graph: &mut RenderGraphContext, ctx: &mut RenderContext<'w>, (view_offset, target, depth, pipelines, env_index, map, msaa): QueryItem<'w, Self::ViewQuery>, world: &'w World) -> Result<(), NodeRunError> {
+        run_passes(&pipelines.0, ctx, view_offset, target, depth, env_index, map, msaa, world)
+    }
+}
+
+/// Draws the passes `ids` in order, each from the view's colour into the next.
+#[allow(clippy::too_many_arguments)]
+fn run_passes<'w>(ids: &[CachedRenderPipelineId], ctx: &mut RenderContext<'w>, view_offset: &ViewUniformOffset, target: &ViewTarget, depth: &ViewDepthTexture, env_index: &DynamicUniformIndex<EnvUniform>, map: &EnvMap, msaa: &Msaa, world: &'w World) -> Result<(), NodeRunError> {
+    {
         let cache = world.resource::<PipelineCache>();
         let pipeline = world.resource::<EnvPipeline>();
         let (Some(view_binding), Some(env_binding)) = (world.resource::<ViewUniforms>().uniforms.binding(), world.resource::<ComponentUniforms<EnvUniform>>().binding()) else {
@@ -258,7 +294,7 @@ impl ViewNode for EnvNode {
         let fallback = world.resource::<FallbackImage>();
         let map_view = map.0.as_ref().and_then(|h| images.get(h)).map(|g| &g.texture_view).unwrap_or(&fallback.d2.texture_view);
         let layout = if *msaa != Msaa::Off { &pipeline.multisampled } else { &pipeline.single };
-        for id in &pipelines.0 {
+        for id in ids {
             let Some(render_pipeline) = cache.get_render_pipeline(*id) else { return Ok(()) };
             let post = target.post_process_write();
             let bind_group = ctx.render_device().create_bind_group(

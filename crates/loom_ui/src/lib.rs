@@ -561,15 +561,21 @@ impl LoomApp {
     }
 
     /// Preferences > Files > Reload textures on change: once a second, a
-    /// shown bitmap file whose date changed is read again (every map and
-    /// view reloads, as Reload does).
+    /// bitmap file the scene's materials use (shown in a viewport or not)
+    /// whose date changed is read again (every map, view and the renderer
+    /// reload, as Reload does).
     fn reload_changed_bitmaps(&mut self, now: f64) {
         if !self.state.prefs.reload_textures_on_change || now - self.bitmap_dates_checked < 1.0 {
             return;
         }
         self.bitmap_dates_checked = now;
         let mut changed = false;
-        let paths: Vec<String> = self.bitmap_cache.keys().cloned().collect();
+        let mut paths: Vec<String> = self.bitmap_cache.keys().cloned().collect();
+        for p in loom_commands::material::bitmap_files(&self.state) {
+            if !paths.contains(&p) {
+                paths.push(p);
+            }
+        }
         for path in paths {
             let file = self.state.paths.resolve_bitmap(&path).unwrap_or_else(|| std::path::PathBuf::from(&path));
             let date = std::fs::metadata(file).and_then(|m| m.modified()).ok();

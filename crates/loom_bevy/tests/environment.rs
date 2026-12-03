@@ -589,3 +589,44 @@ fn viewport_exposure_control_and_display_gamma() {
     let rendered_plain = mean(&render(&mut r, &cam, size, RenderOptions::default(), 1));
     assert!((rendered - rendered_plain).abs() < 3.0, "renders are not shown through it: {rendered_plain} vs {rendered}");
 }
+
+/// Display Gamma is applied to the colours as shown, after tonemapping: in
+/// an HDR view (Process Background, Logarithmic exposure: a tonemapping
+/// curve) each shown pixel is the plain view's raised to the power.
+#[test]
+fn display_gamma_after_tonemapping() {
+    let mut r = renderer!("display_gamma_after_tonemapping");
+    let b = loom_mesh::box_primitive(Vec3::splat(10.0));
+    r.sync(&[object(1, &b)]);
+    let size = (120, 80);
+    let cam = ViewCamera { view: Mat4::look_at_rh(Vec3::new(-25.0, -35.0, 30.0), Vec3::new(0.0, 0.0, 5.0), Vec3::Z), projection: Mat4::perspective_rh(40f32.to_radians(), 1.5, 0.5, 5000.0) };
+    let shot = |r: &mut BevyRenderer| {
+        r.set_view_environment(0, ViewEnv { exposure: true, ..Default::default() });
+        for _ in 0..4 {
+            r.set_view(0, [size.0, size.1], &cam, [0.0; 4], true);
+            r.update();
+        }
+        r.read_view(0).unwrap()
+    };
+    let log = Exposure { kind: ExposureKind::Logarithmic, process_background: true, brightness: 65.0, contrast: 50.0, exposure_value: 0.0, mid_tones: 1.0, physical_scale: 1500.0, correction: None, desaturate_low: false, pseudo: None };
+    r.set_environment(&env(|e| {
+        e.ambient = [0.2; 3];
+        e.exposure = Some(log);
+    }));
+    let plain = shot(&mut r);
+    let power = 1.6;
+    r.set_display_gamma(Some(power));
+    let shown = shot(&mut r);
+    let lin = |v: u8| loom_bevy::environment::srgb_to_linear(v as f32 / 255.0);
+    let enc = |l: f32| (if l <= 0.0031308 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }) * 255.0;
+    let (mut err, mut n) = (0.0, 0);
+    for (a, b) in plain.pixels().zip(shown.pixels()).filter(|(a, _)| a.0[3] == 255) {
+        for k in 0..3 {
+            err += (enc(lin(a.0[k]).powf(power)) - b.0[k] as f32).abs();
+            n += 1;
+        }
+    }
+    assert!(n > 300, "the box is in view: {n}");
+    let mean = err / n as f32;
+    assert!(mean < 2.5, "each shown colour is the tonemapped one raised to the power: mean error {mean}");
+}

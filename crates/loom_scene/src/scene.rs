@@ -477,12 +477,33 @@ impl Scene {
     /// What a node's faces draw with: its material resolved through
     /// Multi/Sub-Object (per face material ID) and Blend.
     pub fn node_surfaces(&self, id: NodeId) -> Option<crate::material::Surfaces> {
-        self.node(id).and_then(|n| n.material).and_then(|m| crate::material::surfaces(&self.materials, m))
+        self.node(id).and_then(|n| n.material).and_then(|m| crate::material::surfaces(&self.materials, m)).map(|s| self.with_input_gamma(s))
     }
 
     /// As `node_surfaces`, a Shell material resolving to the material `view` picks.
     pub fn node_surfaces_for(&self, id: NodeId, view: crate::material::ShellView) -> Option<crate::material::Surfaces> {
-        self.node(id).and_then(|n| n.material).and_then(|m| crate::material::surfaces_for(&self.materials, m, view))
+        self.node(id).and_then(|n| n.material).and_then(|m| crate::material::surfaces_for(&self.materials, m, view)).map(|s| self.with_input_gamma(s))
+    }
+
+    /// The surfaces' bitmaps with the gamma they are read with (Preferences >
+    /// Gamma and LUT > Input Gamma, each bitmap's Gamma group).
+    pub fn with_input_gamma(&self, mut surfaces: crate::material::Surfaces) -> crate::material::Surfaces {
+        let g = &self.render.gamma;
+        if !g.enabled {
+            return surfaces;
+        }
+        let mut each = |s: &mut crate::material::Surface| {
+            s.for_each_map_mut(&mut |m| {
+                if m.kind == crate::material::MapType::Bitmap {
+                    m.gamma_power = g.bitmap_power(m.gamma, || crate::maps::file_gamma(std::path::Path::new(&m.path)));
+                }
+            })
+        };
+        match &mut surfaces {
+            crate::material::Surfaces::Single(s) => each(s),
+            crate::material::Surfaces::PerId(m) => m.values_mut().for_each(each),
+        }
+        surfaces
     }
 
     pub fn new() -> Self {

@@ -1037,11 +1037,14 @@ pub struct GammaSettings {
     /// Selector and colour swatches, and to the Material Editor.
     pub affect_color_selectors: bool,
     pub affect_material_editor: bool,
+    /// Bitmap Files > Input Gamma: the gamma bitmaps that are loaded are
+    /// read with (the system default; 2.2 reads them as stored).
+    pub input: f32,
 }
 
 impl Default for GammaSettings {
     fn default() -> Self {
-        Self { enabled: false, output: DISPLAY_GAMMA, override_output: None, display: DISPLAY_GAMMA, affect_color_selectors: false, affect_material_editor: false }
+        Self { enabled: false, output: DISPLAY_GAMMA, override_output: None, display: DISPLAY_GAMMA, affect_color_selectors: false, affect_material_editor: false, input: DISPLAY_GAMMA }
     }
 }
 
@@ -1055,6 +1058,24 @@ impl GammaSettings {
     /// to, None when correction is off or the gamma is the standard 2.2.
     pub fn display_power(&self) -> Option<f32> {
         (self.enabled && (self.display - DISPLAY_GAMMA).abs() > 1e-4).then(|| DISPLAY_GAMMA / self.display.max(0.1))
+    }
+
+    /// The power a loaded bitmap's (display-encoded) values are raised to
+    /// for its gamma, None when correction is off or the gamma is 2.2: an
+    /// image of gamma g holds intensity ^ (1 / g), read here as
+    /// intensity ^ (1 / 2.2). `own` is the gamma the file itself holds.
+    pub fn bitmap_power(&self, gamma: crate::material::BitmapGamma, own: impl FnOnce() -> Option<f32>) -> Option<f32> {
+        use crate::material::BitmapGamma as G;
+        if !self.enabled {
+            return None;
+        }
+        let g = match gamma {
+            G::Override(g) => g,
+            G::System => self.input,
+            G::Own => own().unwrap_or(self.input),
+        };
+        let p = g.max(0.01) / DISPLAY_GAMMA;
+        ((p - 1.0).abs() > 1e-4).then_some(p)
     }
 
     /// One 8-bit channel re-encoded from the display gamma to `gamma`
