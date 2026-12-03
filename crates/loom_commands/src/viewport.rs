@@ -129,6 +129,9 @@ pub struct Viewport {
     /// Lighting and Shadows > Auto Display Selected Lights: with the default
     /// lights, selected lights light the shaded view (default off as the reference says).
     pub auto_selected_lights: bool,
+    /// Lighting and Shadows > Enable Exposure Control in Viewport: a
+    /// Realistic view shows the exposure control (default off as the reference says).
+    pub exposure_in_viewport: bool,
     /// Lighting and Shadows > Shadows: scene lights cast shadows in the shaded view.
     pub shadows: bool,
     /// Soft shadows (filtered edges); off: hard.
@@ -226,6 +229,7 @@ impl Viewport {
             fit_half_tan: 0.0,
             scene_lights: true,
             auto_selected_lights: false,
+            exposure_in_viewport: false,
             shadows: false,
             soft_shadows: true,
             shadow_intensity: 1.0,

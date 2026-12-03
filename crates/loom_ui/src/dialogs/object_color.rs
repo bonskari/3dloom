@@ -8,7 +8,7 @@ use loom_commands::Command;
 
 /// A colour swatch button (named `label` for screen readers and tests).
 fn swatch_named(ui: &mut egui::Ui, rgb: [u8; 3], size: egui::Vec2, selected: bool, label: &str) -> egui::Response {
-    let fill = egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    let fill = crate::color_selector::shown(ui.ctx(), rgb);
     let stroke = if selected { egui::Stroke::new(2.0_f32, egui::Color32::WHITE) } else { egui::Stroke::new(1.0_f32, egui::Color32::from_gray(40)) };
     let r = ui.add(egui::Button::new("").fill(fill).stroke(stroke).min_size(size));
     let label = label.to_owned();

@@ -1030,11 +1030,18 @@ pub struct GammaSettings {
     /// Render Output File > Gamma > Override: this output's own gamma
     /// (None: Use System Default Gamma).
     pub override_output: Option<f32>,
+    /// Display > Gamma: the gamma the viewports and the Rendered Frame
+    /// Window are shown with (0.1-5, 2.2 shows them as drawn).
+    pub display: f32,
+    /// Materials and Colors: the display gamma also applies to the Color
+    /// Selector and colour swatches, and to the Material Editor.
+    pub affect_color_selectors: bool,
+    pub affect_material_editor: bool,
 }
 
 impl Default for GammaSettings {
     fn default() -> Self {
-        Self { enabled: false, output: DISPLAY_GAMMA, override_output: None }
+        Self { enabled: false, output: DISPLAY_GAMMA, override_output: None, display: DISPLAY_GAMMA, affect_color_selectors: false, affect_material_editor: false }
     }
 }
 
@@ -1042,6 +1049,12 @@ impl GammaSettings {
     /// The gamma a saved render is written with, None when no correction applies.
     pub fn output_gamma(&self) -> Option<f32> {
         self.enabled.then(|| self.override_output.unwrap_or(self.output))
+    }
+
+    /// The power the display gamma raises a shown (display-encoded) value
+    /// to, None when correction is off or the gamma is the standard 2.2.
+    pub fn display_power(&self) -> Option<f32> {
+        (self.enabled && (self.display - DISPLAY_GAMMA).abs() > 1e-4).then(|| DISPLAY_GAMMA / self.display.max(0.1))
     }
 
     /// One 8-bit channel re-encoded from the display gamma to `gamma`

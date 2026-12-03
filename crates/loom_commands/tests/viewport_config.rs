@@ -49,9 +49,9 @@ fn the_rendering_options_and_degradation_are_saved_with_the_scene() {
 #[test]
 fn hardware_shading_turns_the_views_realistic_and_back() {
     let mut s = AppState::new();
-    execute(&mut s, Command::SetViewportLighting { apply_to: Some("All Viewports".into()), scene_lights: Some(false), default_lights: Some(2), hardware: Some(true), auto_selected: None }).unwrap();
+    execute(&mut s, Command::SetViewportLighting { apply_to: Some("All Viewports".into()), scene_lights: Some(false), default_lights: Some(2), hardware: Some(true), auto_selected: None, exposure: None }).unwrap();
     assert!(s.viewports.iter().all(|v| v.shading == Shading::Realistic && !v.scene_lights && v.default_lights == 2));
-    execute(&mut s, Command::SetViewportLighting { apply_to: None, scene_lights: None, default_lights: Some(7), hardware: Some(false), auto_selected: None }).unwrap();
+    execute(&mut s, Command::SetViewportLighting { apply_to: None, scene_lights: None, default_lights: Some(7), hardware: Some(false), auto_selected: None, exposure: None }).unwrap();
     assert_eq!(s.active().shading, Shading::SmoothHighlights);
     assert_eq!(s.active().default_lights, 2, "1 or 2 default lights");
 }

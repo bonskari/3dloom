@@ -368,14 +368,24 @@ fn material_sample(app: &LoomApp, id: Option<MaterialId>, fallback: &StandardMat
 
 /// A preview texture, rebuilt only when what it shows changes.
 fn preview_texture(ctx: &egui::Context, app: &mut LoomApp, key_id: egui::Id, sample: &Sample, size: usize, setup: &PreviewSetup) -> egui::TextureHandle {
-    let key = format!("{sample:?}|{size}|{setup:?}|{}", app.state.bitmap_generation);
+    // Gamma and LUT > Affect Material Editor: the sample slots show the display gamma.
+    let g = &app.state.scene.render.gamma;
+    let power = g.display_power().filter(|_| g.affect_material_editor);
+    let key = format!("{sample:?}|{size}|{setup:?}|{}|{power:?}", app.state.bitmap_generation);
     if let Some((k, tex)) = ctx.data(|d| d.get_temp::<(String, egui::TextureHandle)>(key_id)) {
         if k == key {
             return tex;
         }
     }
     let images = sample_images(app, sample);
-    let image = egui::ColorImage { size: [size, size], pixels: preview_pixels(sample, size, setup, &images) };
+    let mut pixels = preview_pixels(sample, size, setup, &images);
+    if let Some(p) = power {
+        let lut = crate::rendered_frame::gamma_lut(p);
+        for c in &mut pixels {
+            *c = egui::Color32::from_rgba_unmultiplied(lut[c.r() as usize], lut[c.g() as usize], lut[c.b() as usize], c.a());
+        }
+    }
+    let image = egui::ColorImage { size: [size, size], pixels };
     let tex = ctx.load_texture(format!("{key_id:?}"), image, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(key_id, (key, tex.clone())));
     tex

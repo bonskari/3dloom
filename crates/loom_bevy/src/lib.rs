@@ -401,6 +401,9 @@ pub struct BevyRenderer {
     /// The scene's environment, the views' own parts of it and the map.
     env: EnvSettings,
     view_envs: HashMap<u32, ViewEnv>,
+    /// Preferences > Gamma and LUT > Display Gamma: the power the viewports'
+    /// shown colours are raised to (1: none).
+    display_power: f32,
     env_map: Option<Handle<Image>>,
     /// The fog volumes Volume Light scatters in.
     volumes: Vec<Entity>,
@@ -494,6 +497,7 @@ impl BevyRenderer {
             light_pass: 0,
             env: EnvSettings::default(),
             view_envs: HashMap::new(),
+            display_power: 1.0,
             env_map: None,
             volumes: Vec::new(),
             metered: HashMap::new(),
@@ -840,6 +844,19 @@ impl BevyRenderer {
         self.settle = self.settle.max(3);
     }
 
+    /// Display Gamma of the viewports (None: shown as drawn): the shown
+    /// colours raised to `power`. Renders are not changed.
+    pub fn set_display_gamma(&mut self, power: Option<f32>) {
+        let p = power.unwrap_or(1.0).max(0.01);
+        if (p - self.display_power).abs() > 1e-6 {
+            self.display_power = p;
+            let slots: Vec<u32> = self.views.keys().copied().collect();
+            for slot in slots {
+                self.apply_view_env(slot);
+            }
+        }
+    }
+
     /// The environment ranges and focus of viewport `slot`.
     pub fn set_view_environment(&mut self, slot: u32, view: ViewEnv) {
         if self.view_envs.insert(slot, view) != Some(view) && self.views.contains_key(&slot) {
@@ -893,11 +910,20 @@ impl BevyRenderer {
         let mut uniform = env_uniform(&env, view, &t, bounds, render, frame);
         [uniform.vlight_pos, uniform.vlight_dir, uniform.vlight_color, uniform.vlight_range] = self.volume_light_uniform(&env);
         let metered = self.metered.get(&slot).copied().unwrap_or(0.0);
-        let (mut tonemapping, grading, mut hdr) = if slot == METER_SLOT {
+        // A viewport shows the exposure control only when its view asks.
+        let viewport = !render && slot != METER_SLOT;
+        let exposure = env.exposure.as_ref().filter(|_| !viewport || view.exposure);
+        let (mut tonemapping, mut grading, mut hdr) = if slot == METER_SLOT {
             (Tonemapping::None, ColorGrading { global: ColorGradingGlobal { exposure: -METER_STOPS, ..Default::default() }, ..Default::default() }, false)
         } else {
-            exposure_components(env.exposure.as_ref(), metered)
+            exposure_components(exposure, metered)
         };
+        if viewport && self.display_power != 1.0 {
+            // Graded in linear light: out = in ^ (1 / gamma).
+            for s in [&mut grading.shadows, &mut grading.midtones, &mut grading.highlights] {
+                s.gamma /= self.display_power;
+            }
+        }
         if render {
             if let Some(r) = self.render.as_ref() {
                 if env.exposure.is_none() {
@@ -918,7 +944,7 @@ impl BevyRenderer {
         }
         // HDR with no tonemapping curve (Linear, Process Background): Bevy
         // skips tonemapping and its grading, so the pass applies the exposure.
-        if let (true, Tonemapping::None, Some(x)) = (hdr, tonemapping, env.exposure.as_ref()) {
+        if let (true, Tonemapping::None, Some(x)) = (hdr, tonemapping, exposure) {
             let stops = x.stops() + if x.meters() { metered } else { 0.0 };
             uniform.grade = bevy::math::Vec4::new(2f32.powf(stops), x.contrast / 50.0, 1.0, 0.0);
         }
@@ -1457,7 +1483,7 @@ impl BevyRenderer {
         let camera = camera.scaled(self.scale);
         self.place_view(slot, size, camera.bevy_projection(aspect), camera.view, clear, msaa, RenderLayers::layer(VIEWPORT_LAYER));
         // Automatic / Linear exposure: the viewports take turns being metered.
-        if self.meter.is_none() && self.env.exposure.is_some_and(|x| x.meters()) && slot >= self.meter_next {
+        if self.meter.is_none() && self.env.exposure.is_some_and(|x| x.meters()) && self.view_envs.get(&slot).is_some_and(|v| v.exposure) && slot >= self.meter_next {
             self.meter_next = slot + 1;
             self.place_meter(slot, camera.bevy_projection(aspect), camera.view, RenderLayers::layer(VIEWPORT_LAYER));
         }

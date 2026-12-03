@@ -111,6 +111,9 @@ pub struct ViewShading {
     pub ao: Option<(f32, f32, Mat4)>,
     /// The view's rectangle in framebuffer pixels (x, y, width, height).
     pub viewport_px: [f32; 4],
+    /// Preferences > Gamma and LUT > Display Gamma: the power the shown
+    /// colours are raised to (0: none).
+    pub display_gamma: f32,
 }
 
 /// The shadow maps a shaded view draws: a layer per spot or directional
@@ -605,7 +608,7 @@ impl ViewportRenderer {
             shadow,
             view_proj: view_proj.to_cols_array_2d(),
             camera_pos: [camera_pos.x, camera_pos.y, camera_pos.z, 0.0],
-            params: [shading.lighting as f32, count as f32, shading.flags as f32, 0.0],
+            params: [shading.lighting as f32, count as f32, shading.flags as f32, shading.display_gamma],
             override_color: oc,
             ambient: [a[0], a[1], a[2], 0.0],
             lights,

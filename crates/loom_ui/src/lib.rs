@@ -1725,6 +1725,13 @@ impl LoomApp {
         gizmo::set_colors([self.color("X Axis"), self.color("Y Axis"), self.color("Z Axis"), self.color("Active Axis")]);
         spinner::set_wrap_cursor(ctx, self.state.prefs.spinner_wrap_cursor);
         spinner::set_snap(ctx, self.state.prefs.spinner_snap.then_some(self.state.prefs.spinner_snap_value as f64));
+        // Gamma and LUT > Affect Color Selectors: the swatches show the display gamma.
+        let g = &self.state.scene.render.gamma;
+        let swatch_power = g.display_power().filter(|_| g.affect_color_selectors);
+        ctx.data_mut(|d| match swatch_power {
+            Some(p) => d.insert_temp(egui::Id::new(color_selector::DISPLAY_POWER), p),
+            None => d.remove::<f32>(egui::Id::new(color_selector::DISPLAY_POWER)),
+        });
         ctx.input(|i| self.input_log.record(&i.raw, i.time));
         if ctx.input(|i| i.viewport().close_requested()) && self.state.dirty() && !self.state.exit_requested {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

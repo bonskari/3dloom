@@ -1328,7 +1328,7 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                     flags |= loom_render::view_flags::LIT_WIRE;
                 }
                 let ppp = ctx.pixels_per_point();
-                let mut view_shading = loom_render::ViewShading { lighting, override_color, flags, viewport_px: [rect.min.x * ppp, rect.min.y * ppp, rect.width() * ppp, rect.height() * ppp], ..Default::default() };
+                let mut view_shading = loom_render::ViewShading { lighting, override_color, flags, viewport_px: [rect.min.x * ppp, rect.min.y * ppp, rect.width() * ppp, rect.height() * ppp], display_gamma: app.state.scene.render.gamma.display_power().unwrap_or(0.0), ..Default::default() };
                 if lighting == 0 && override_color.is_none() {
                     // Degrade to Default Lighting: no scene lights while degraded.
                     let mut lit = vp.clone();

@@ -523,10 +523,13 @@ impl EnvSettings {
 /// What one view adds to the environment: the camera's Environment Ranges
 /// (standard fog; None: the scene's near and far side) and the distance in
 /// focus (Depth of Field; None: the focal node's distance or no blur).
+/// `exposure`: a viewport shows the exposure control (Viewport
+/// Configuration > Enable Exposure Control in Viewport); renders always do.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ViewEnv {
     pub ranges: Option<[f32; 2]>,
     pub focus: Option<f32>,
+    pub exposure: bool,
 }
 
 /// Linear-light value of an sRGB component.

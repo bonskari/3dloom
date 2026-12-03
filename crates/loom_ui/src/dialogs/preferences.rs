@@ -1,5 +1,6 @@
-//! Preference Settings dialog: General, Viewports and Gizmos panels (the
-//! settings this build reads).
+//! Preference Settings dialog: General, Viewports, Gizmos, Files, Gamma and
+//! LUT, Rendering, Animation and Inverse Kinematics panels (the settings this
+//! build reads).
 
 use crate::LoomApp;
 use eframe::egui;
@@ -12,6 +13,7 @@ enum Tab {
     Viewports,
     Gizmos,
     Files,
+    GammaLut,
     Rendering,
     Animation,
     InverseKinematics,
@@ -47,6 +49,9 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
     // The values when the dialog opened: Cancel puts them back.
     let snapshot_id = egui::Id::new("preferences_snapshot");
     let snapshot: loom_commands::Prefs = ctx.data_mut(|d| d.get_temp_mut_or_insert_with(snapshot_id, || app.state.prefs.clone()).clone());
+    // The scene's Gamma and LUT settings when the dialog opened, for Cancel.
+    let gamma_id = egui::Id::new("preferences_gamma_snapshot");
+    let gamma_was: loom_scene::render::GammaSettings = ctx.data_mut(|d| d.get_temp_mut_or_insert_with(gamma_id, || app.state.scene.render.gamma.clone()).clone());
     let mut done = false;
     egui::Window::new("Preference Settings").open(open).resizable(false).default_width(560.0).show(ctx, |ui| {
         ui.horizontal(|ui| {
@@ -54,6 +59,7 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
             ui.selectable_value(&mut tab, Tab::Viewports, "Viewports");
             ui.selectable_value(&mut tab, Tab::Gizmos, "Gizmos");
             ui.selectable_value(&mut tab, Tab::Files, "Files");
+            ui.selectable_value(&mut tab, Tab::GammaLut, "Gamma and LUT");
             ui.selectable_value(&mut tab, Tab::Rendering, "Rendering");
             ui.selectable_value(&mut tab, Tab::Animation, "Animation");
             ui.selectable_value(&mut tab, Tab::InverseKinematics, "Inverse Kinematics");
@@ -163,6 +169,7 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
                     ui.label(format!("Folder: {}", loom_commands::autosave::autoback_dir().display()));
                 });
             }
+            Tab::GammaLut => gamma_tab(ui, app),
             Tab::Rendering => {
                 ui.group(|ui| {
                     ui.label(egui::RichText::new("Output File Sequencing").strong());
@@ -374,6 +381,11 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
                         }
                     }
                 }
+                let g = &app.state.scene.render.gamma;
+                if g.enabled != gamma_was.enabled || g.display != gamma_was.display || g.output != gamma_was.output || g.affect_color_selectors != gamma_was.affect_color_selectors || g.affect_material_editor != gamma_was.affect_material_editor {
+                    let w = &gamma_was;
+                    let _ = app.dispatch(Command::GammaSettings { enabled: Some(w.enabled), output_gamma: Some(w.output), override_gamma: None, use_system: None, display_gamma: Some(w.display), affect_color_selectors: Some(w.affect_color_selectors), affect_material_editor: Some(w.affect_material_editor) });
+                }
                 if app.state.prefs.auto_backup_name != snapshot.auto_backup_name {
                     let _ = app.dispatch(Command::SetAutoBackupName { name: snapshot.auto_backup_name.clone() });
                 }
@@ -385,6 +397,7 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
     if done || !*open {
         ctx.data_mut(|d| {
             d.remove::<loom_commands::Prefs>(snapshot_id);
+            d.remove::<loom_scene::render::GammaSettings>(gamma_id);
             d.remove::<ControllerDefaults>(egui::Id::new(CONTROLLER_DEFAULTS));
             d.remove::<bool>(egui::Id::new(RESTORE_ASK));
         });
@@ -393,6 +406,68 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
         let _ = app.dispatch(Command::CloseDialog);
     }
     ctx.data_mut(|d| d.insert_temp(tab_id, tab));
+}
+
+/// Gamma and LUT: Enable Gamma/LUT Correction, Display Gamma, Affect Color
+/// Selectors / Material Editor, Output Gamma (saved with the scene).
+fn gamma_tab(ui: &mut egui::Ui, app: &mut LoomApp) {
+    let g = app.state.scene.render.gamma.clone();
+    let cmd = |enabled, display_gamma, output_gamma, affect_color_selectors, affect_material_editor| Command::GammaSettings { enabled, output_gamma, override_gamma: None, use_system: None, display_gamma, affect_color_selectors, affect_material_editor };
+    let mut on = g.enabled;
+    if ui.checkbox(&mut on, "Enable Gamma/LUT Correction").changed() {
+        let _ = app.dispatch(cmd(Some(on), None, None, None, None));
+    }
+    ui.add_enabled_ui(g.enabled, |ui| {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.group(|ui| {
+                    ui.label(egui::RichText::new("Display").strong());
+                    ui.horizontal(|ui| {
+                        ui.label("Gamma:");
+                        let mut v = g.display;
+                        let r = ui.add(crate::spinner::spin(&mut v, 0.1..=5.0f32).speed(0.01).fixed_decimals(2));
+                        merge_drag(app, &r);
+                        if r.changed() {
+                            let _ = app.dispatch(cmd(None, Some(v), None, None, None));
+                        }
+                    });
+                });
+                ui.group(|ui| {
+                    ui.label(egui::RichText::new("Materials and Colors").strong());
+                    let mut c = g.affect_color_selectors;
+                    if ui.checkbox(&mut c, "Affect Color Selectors").changed() {
+                        let _ = app.dispatch(cmd(None, None, None, Some(c), None));
+                    }
+                    let mut m = g.affect_material_editor;
+                    if ui.checkbox(&mut m, "Affect Material Editor").changed() {
+                        let _ = app.dispatch(cmd(None, None, None, None, Some(m)));
+                    }
+                });
+            });
+            ui.group(|ui| {
+                ui.label(egui::RichText::new("Bitmap Files").strong());
+                ui.horizontal(|ui| {
+                    ui.label("Output Gamma:");
+                    let mut v = g.output;
+                    let r = ui.add(crate::spinner::spin(&mut v, 0.1..=5.0f32).speed(0.01).fixed_decimals(2));
+                    merge_drag(app, &r);
+                    if r.changed() {
+                        let _ = app.dispatch(cmd(None, None, Some(v), None, None));
+                    }
+                });
+            });
+        });
+    });
+}
+
+/// A spinner drag is one undo step.
+fn merge_drag(app: &mut LoomApp, r: &egui::Response) {
+    if r.drag_started() {
+        app.state.undo.begin("Gamma and LUT");
+    }
+    if r.drag_stopped() {
+        app.state.undo.end();
+    }
 }
 
 const CONTROLLER_DEFAULTS: &str = "set_controller_defaults";

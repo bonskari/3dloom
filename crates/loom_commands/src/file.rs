@@ -41,6 +41,8 @@ pub struct ViewportSave {
     pub default_lights: u32,
     #[serde(default)]
     pub auto_selected_lights: bool,
+    #[serde(default)]
+    pub exposure_in_viewport: bool,
     pub background: Option<String>,
     pub background_locked: bool,
     #[serde(default)]
@@ -91,6 +93,7 @@ impl ViewportSave {
             scene_lights: v.scene_lights,
             default_lights: v.default_lights,
             auto_selected_lights: v.auto_selected_lights,
+            exposure_in_viewport: v.exposure_in_viewport,
             background: v.background.clone(),
             background_locked: v.background_locked,
             background_anchor: v.background_anchor.map(|(t, d)| (t.to_array(), d)),
@@ -121,6 +124,7 @@ impl ViewportSave {
         v.scene_lights = self.scene_lights;
         v.default_lights = self.default_lights;
         v.auto_selected_lights = self.auto_selected_lights;
+        v.exposure_in_viewport = self.exposure_in_viewport;
         v.background = self.background.clone();
         v.background_locked = self.background_locked;
         // A file from before the anchor: locked where its view is.

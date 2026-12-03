@@ -17,8 +17,8 @@ pub struct FrameView {
     pub zoom: f32,
     pub pan: egui::Vec2,
     texture: Option<egui::TextureHandle>,
-    /// (image version, channels, size) the texture shows.
-    shown: Option<(u64, Channels, [usize; 2])>,
+    /// (image version, channels, size, display gamma power bits) the texture shows.
+    shown: Option<(u64, Channels, [usize; 2], u32)>,
     /// The image pixel under the pointer and its RGBA.
     pub hover: Option<([u32; 2], [u8; 4])>,
     /// Screen rectangle of the image last frame (tests aim at it).
@@ -64,12 +64,22 @@ enum Handle {
     Corner(u8),
 }
 
-fn color_image(img: &image::RgbaImage, ch: Channels, area: [u32; 4]) -> egui::ColorImage {
+/// An 8-bit channel raised to the display gamma `power`, as a table.
+pub fn gamma_lut(power: f32) -> [u8; 256] {
+    std::array::from_fn(|v| ((v as f32 / 255.0).powf(power) * 255.0).round() as u8)
+}
+
+/// The image's `area` as shown: its channels, through the display gamma
+/// `lut` (Preferences > Gamma and LUT) when there is one.
+fn color_image(img: &image::RgbaImage, ch: Channels, area: [u32; 4], lut: Option<&[u8; 256]>) -> egui::ColorImage {
     let [x0, y0, w, h] = area;
     let mut px = Vec::with_capacity((w * h) as usize);
     for y in y0..y0 + h {
         for x in x0..x0 + w {
-            let p = ch.display(img.get_pixel(x, y).0);
+            let mut p = ch.display(img.get_pixel(x, y).0);
+            if let Some(l) = lut {
+                p = [l[p[0] as usize], l[p[1] as usize], l[p[2] as usize], p[3]];
+            }
             px.push(egui::Color32::from_rgb(p[0], p[1], p[2]));
         }
     }
@@ -80,24 +90,27 @@ const TEXTURE: egui::TextureOptions = egui::TextureOptions { magnification: egui
 
 /// Brings `view`'s texture up to date with the image (only the changed
 /// rectangle when the channels and size are the same).
-fn update_texture(ctx: &egui::Context, view: &mut FrameView, name: &str, img: Option<&image::RgbaImage>, version: u64, ch: Channels, dirty: &mut Option<[u32; 4]>) {
+/// `power`: the display gamma the image is shown with (None: as rendered).
+fn update_texture(ctx: &egui::Context, view: &mut FrameView, name: &str, img: Option<&image::RgbaImage>, version: u64, ch: Channels, dirty: &mut Option<[u32; 4]>, power: Option<f32>) {
     let Some(img) = img else {
         view.texture = None;
         view.shown = None;
         return;
     };
     let size = [img.width() as usize, img.height() as usize];
-    if view.shown == Some((version, ch, size)) {
+    let bits = power.map_or(0, f32::to_bits);
+    if view.shown == Some((version, ch, size, bits)) {
         return;
     }
+    let lut = power.map(gamma_lut);
     match (&mut view.texture, view.shown, *dirty) {
-        (Some(tex), Some((_, c, s)), Some(r)) if c == ch && s == size => {
+        (Some(tex), Some((_, c, s, b)), Some(r)) if c == ch && s == size && b == bits => {
             if r[2] > 0 && r[3] > 0 {
-                tex.set_partial([r[0] as usize, r[1] as usize], color_image(img, ch, r), TEXTURE);
+                tex.set_partial([r[0] as usize, r[1] as usize], color_image(img, ch, r, lut.as_ref()), TEXTURE);
             }
         }
         _ => {
-            let full = color_image(img, ch, [0, 0, img.width(), img.height()]);
+            let full = color_image(img, ch, [0, 0, img.width(), img.height()], lut.as_ref());
             match &mut view.texture {
                 Some(tex) => tex.set(full, TEXTURE),
                 None => view.texture = Some(ctx.load_texture(name, full, TEXTURE)),
@@ -105,7 +118,7 @@ fn update_texture(ctx: &egui::Context, view: &mut FrameView, name: &str, img: Op
         }
     }
     *dirty = Some([0, 0, 0, 0]);
-    view.shown = Some((version, ch, size));
+    view.shown = Some((version, ch, size, bits));
 }
 
 /// The image area: draws the texture at the view's zoom and pan; the wheel
@@ -263,7 +276,7 @@ fn active_shade_window(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) 
         let a = &app.state.rendered.active_shade;
         let (img, version) = (a.image.clone(), a.version);
         let mut dirty = None;
-        update_texture(ui.ctx(), &mut app.rfw.active_shade, "active_shade", img.as_deref(), version, Channels::default(), &mut dirty);
+        update_texture(ui.ctx(), &mut app.rfw.active_shade, "active_shade", img.as_deref(), version, Channels::default(), &mut dirty, app.state.scene.render.gamma.display_power());
         image_area(ui, &mut app.rfw.active_shade, img.as_deref());
         let resp = ui.interact(app.rfw.active_shade.image_rect, egui::Id::new("active_shade_menu"), egui::Sense::click());
         resp.context_menu(|ui| {
@@ -298,7 +311,7 @@ fn panorama_viewer(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
         }
         let img = app.rfw.panorama_image.as_ref().map(|p| p.1.clone());
         let mut dirty = None;
-        update_texture(ui.ctx(), &mut app.rfw.panorama, "panorama_viewer", img.as_ref(), version, Channels::default(), &mut dirty);
+        update_texture(ui.ctx(), &mut app.rfw.panorama, "panorama_viewer", img.as_ref(), version, Channels::default(), &mut dirty, None);
         image_area(ui, &mut app.rfw.panorama, img.as_ref());
         let resp = ui.interact(app.rfw.panorama.image_rect, egui::Id::new("panorama_drag"), egui::Sense::drag());
         let d = resp.drag_delta();
@@ -521,7 +534,7 @@ fn ram_player(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
         let FrameViews { ram: view, ram_image, .. } = &mut app.rfw;
         let img = ram_image.as_ref().and_then(|c| c.1.as_ref());
         let mut dirty = None;
-        update_texture(ui.ctx(), view, "ram_player", img, r.version, Channels::default(), &mut dirty);
+        update_texture(ui.ctx(), view, "ram_player", img, r.version, Channels::default(), &mut dirty, None);
         image_area(ui, view, img);
         if r.compare && r.channels.iter().all(|c| c.is_some()) {
             // The split line.
@@ -692,6 +705,7 @@ fn main_window(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
                 }
             });
         }
+        let power = app.state.scene.render.gamma.display_power();
         let r = &mut app.state.rendered;
         let (version, channels) = (r.version, r.channels);
         let shown = match (r.gchannel, r.gbuffer.as_ref()) {
@@ -703,7 +717,7 @@ fn main_window(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
             }
             _ => r.image.clone(),
         };
-        update_texture(ui.ctx(), &mut app.rfw.main, "rendered_frame", shown.as_deref(), version, channels, &mut r.dirty);
+        update_texture(ui.ctx(), &mut app.rfw.main, "rendered_frame", shown.as_deref(), version, channels, &mut r.dirty, power);
         image_area(ui, &mut app.rfw.main, shown.as_deref());
     });
 }
@@ -813,12 +827,13 @@ fn clone_windows(ctx: &egui::Context, app: &mut LoomApp) {
         crate::os_window::OsWindow::new(format!("Rendered Frame Window clone {id}"), title, [520.0, 420.0]).show(ctx, &mut open, window, |ui| {
             let Some(c) = app.state.rendered.clones.iter().find(|c| c.id == id) else { return };
             let (img, channels) = (c.image.clone(), c.channels);
+            let power = app.state.scene.render.gamma.display_power();
             let zoom = app.rfw.main.zoom;
             let view = app.rfw.clones.entry(id).or_insert_with(|| FrameView { zoom, ..Default::default() });
             ui.horizontal(|ui| pixel_readout(ui, view));
             let mut dirty = None;
             // A clone's image is replaced whole (Render Elements): its pointer is its version.
-            update_texture(ui.ctx(), view, &format!("rendered_frame_clone_{id}"), Some(&img), std::sync::Arc::as_ptr(&img) as u64, channels, &mut dirty);
+            update_texture(ui.ctx(), view, &format!("rendered_frame_clone_{id}"), Some(&img), std::sync::Arc::as_ptr(&img) as u64, channels, &mut dirty, power);
             image_area(ui, view, Some(&img));
         });
         if !open {

@@ -21,13 +21,27 @@ const SQUARE: f32 = 180.0;
 const BAR: f32 = 14.0;
 const SLIDER: f32 = 150.0;
 
+/// Where the app leaves the display gamma power for the swatches each frame
+/// (Preferences > Gamma and LUT > Affect Color Selectors).
+pub const DISPLAY_POWER: &str = "color_selector_display_power";
+
+/// An sRGB colour as the swatches show it: raised to the display gamma
+/// power while Affect Color Selectors is on.
+pub fn shown(ctx: &egui::Context, c: [u8; 3]) -> egui::Color32 {
+    let c = match ctx.data(|d| d.get_temp::<f32>(egui::Id::new(DISPLAY_POWER))) {
+        Some(p) => c.map(|v| ((v as f32 / 255.0).powf(p) * 255.0).round() as u8),
+        None => c,
+    };
+    egui::Color32::from_rgb(c[0], c[1], c[2])
+}
+
 /// A swatch for an sRGB colour; clicking it opens the Color Selector. The
 /// response is changed on frames the dialog changes the colour.
 pub fn srgb(ui: &mut egui::Ui, rgb: &mut [u8; 3]) -> egui::Response {
     let (rect, mut r) = ui.allocate_exact_size(ui.spacing().interact_size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let v = ui.style().interact(&r);
-        ui.painter().rect_filled(rect.shrink(1.0), 2.0, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+        ui.painter().rect_filled(rect.shrink(1.0), 2.0, shown(ui.ctx(), *rgb));
         ui.painter().rect_stroke(rect.shrink(0.5), 2.0, v.fg_stroke, egui::StrokeKind::Inside);
     }
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ColorButton, ui.is_enabled(), "Color"));
@@ -89,6 +103,7 @@ pub fn rgba(ui: &mut egui::Ui, c: &mut egui::Rgba) -> egui::Response {
 }
 
 fn body(ui: &mut egui::Ui, rgb: &mut [u8; 3], open: &mut Open, close: &mut bool) {
+    let ctx = ui.ctx().clone();
     let f = |c: [u8; 3]| c.map(|x| x as f32 / 255.0);
     let to8 = |c: [f32; 3]| c.map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8);
     let [r, g, b] = f(*rgb);
@@ -100,7 +115,7 @@ fn body(ui: &mut egui::Ui, rgb: &mut [u8; 3], open: &mut Open, close: &mut bool)
     ui.horizontal(|ui| {
         hbw |= bar(ui, "Blackness", &mut black, egui::vec2(BAR, SQUARE), true, |t| {
             let c = hbw_rgb(hue, white, t);
-            egui::Color32::from_rgb(c[0], c[1], c[2])
+            shown(&ctx, c)
         });
         // The hue rainbow: hue across, blackness down, at the current whiteness.
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(SQUARE, SQUARE), egui::Sense::click_and_drag());
@@ -116,8 +131,8 @@ fn body(ui: &mut egui::Ui, rgb: &mut [u8; 3], open: &mut Open, close: &mut bool)
             let x = rect.left() + t * rect.width();
             let top = hbw_rgb(t, white, 0.0);
             let bottom = hbw_rgb(t, white, 1.0);
-            mesh.colored_vertex(egui::pos2(x, rect.top()), egui::Color32::from_rgb(top[0], top[1], top[2]));
-            mesh.colored_vertex(egui::pos2(x, rect.bottom()), egui::Color32::from_rgb(bottom[0], bottom[1], bottom[2]));
+            mesh.colored_vertex(egui::pos2(x, rect.top()), shown(&ctx, top));
+            mesh.colored_vertex(egui::pos2(x, rect.bottom()), shown(&ctx, bottom));
             if i > 0 {
                 let k = (i as u32) * 2;
                 mesh.add_triangle(k - 2, k - 1, k);
@@ -130,7 +145,7 @@ fn body(ui: &mut egui::Ui, rgb: &mut [u8; 3], open: &mut Open, close: &mut bool)
         ui.add_space(4.0);
         hbw |= bar(ui, "Whiteness", &mut white, egui::vec2(BAR, SQUARE), true, |t| {
             let c = hbw_rgb(hue, t, black);
-            egui::Color32::from_rgb(c[0], c[1], c[2])
+            shown(&ctx, c)
         });
     });
     if hbw {
@@ -156,7 +171,7 @@ fn body(ui: &mut egui::Ui, rgb: &mut [u8; 3], open: &mut Open, close: &mut bool)
                 let mut x = base;
                 x[i] = t;
                 let x = to8(x);
-                egui::Color32::from_rgb(x[0], x[1], x[2])
+                shown(&ctx, x)
             });
             let mut n = (c[i] * 255.0).round() as i32;
             if ui.add(crate::spinner::spin(&mut n, 0..=255)).changed() {
@@ -176,7 +191,7 @@ fn body(ui: &mut egui::Ui, rgb: &mut [u8; 3], open: &mut Open, close: &mut bool)
                     x[2] = 1.0;
                 }
                 let x = from_hsv(x[0], x[1], x[2]);
-                egui::Color32::from_rgb(x[0], x[1], x[2])
+                shown(&ctx, x)
             });
             let mut n = (hsv[i] * 255.0).round() as i32;
             if ui.add(crate::spinner::spin(&mut n, 0..=255)).changed() {
@@ -201,8 +216,8 @@ fn body(ui: &mut egui::Ui, rgb: &mut [u8; 3], open: &mut Open, close: &mut bool)
         let (rect, _) = ui.allocate_exact_size(egui::vec2(120.0, 24.0), egui::Sense::hover());
         let (left, right) = rect.split_left_right_at_fraction(0.5);
         let o = open.original;
-        ui.painter().rect_filled(left, 0.0, egui::Color32::from_rgb(o[0], o[1], o[2]));
-        ui.painter().rect_filled(right, 0.0, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+        ui.painter().rect_filled(left, 0.0, shown(&ctx, o));
+        ui.painter().rect_filled(right, 0.0, shown(&ctx, *rgb));
         if ui.button("Reset").clicked() {
             *rgb = open.original;
             open.hue = to_hsv(*rgb).0;

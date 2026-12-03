@@ -15,7 +15,8 @@ struct ViewUniform {
     view_proj: mat4x4<f32>,
     /// Camera position in world space (xyz). w is unused.
     camera_pos: vec4<f32>,
-    /// x = lighting mode: 0 headlight, 1 flat, 2 the lights; y = light count.
+    /// x = lighting mode: 0 headlight, 1 flat, 2 the lights; y = light count;
+    /// z = flags; w = display gamma power (0: none).
     params: vec4<f32>,
     /// Hidden Line colour override when a > 0.
     override_color: vec4<f32>,
@@ -202,8 +203,20 @@ fn vs(in: VsIn, @builtin(instance_index) lights_off: u32) -> VsOut {
     return out;
 }
 
+/// Display Gamma: the shown colour raised to the view's power.
+fn shown(c: vec4<f32>) -> vec4<f32> {
+    if (view.params.w > 0.0) {
+        return vec4<f32>(pow(max(c.rgb, vec3<f32>(0.0)), vec3<f32>(view.params.w)), c.a);
+    }
+    return c;
+}
+
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
+    return shown(fs_color(in));
+}
+
+fn fs_color(in: VsOut) -> vec4<f32> {
     // Object colour, replaced by the map (checker / bitmap) where it is
     // opaque, by the map's Amount; a decal axis (Tile off) leaves the colour
     // outside 0-1.
@@ -306,6 +319,10 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
 /// normal (two-sided), by the headlight or the view's lights.
 @fragment
 fn fs_line_lit(in: VsOut) -> @location(0) vec4<f32> {
+    return shown(line_lit_color(in));
+}
+
+fn line_lit_color(in: VsOut) -> vec4<f32> {
     let n = normalize(in.world_normal);
     let to_cam = normalize(view.camera_pos.xyz - in.world_pos);
     let base = in.color.rgb;

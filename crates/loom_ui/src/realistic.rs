@@ -320,7 +320,9 @@ impl LoomApp {
     /// view, before Bevy made its image). Only called when `realistic_available`.
     pub(crate) fn realistic_texture(&mut self, index: usize, size: [u32; 2], view: Mat4, projection: Mat4) -> Option<egui::TextureId> {
         let view_env = self.view_env(index);
+        let display = self.state.scene.render.gamma.display_power();
         let b = self.bevy()?;
+        b.renderer.set_display_gamma(display);
         b.renderer.set_view_environment(index as u32, view_env);
         let camera = loom_bevy::ViewCamera { view, projection };
         // Cleared to transparent: the viewport background shows through.
@@ -426,7 +428,7 @@ impl LoomApp {
                 None => cam.orbit.distance,
             }
         });
-        loom_bevy::environment::ViewEnv { ranges, focus }
+        loom_bevy::environment::ViewEnv { ranges, focus, exposure: vp.exposure_in_viewport }
     }
 
     fn start_render(&mut self, req: loom_commands::RenderRequest) -> Result<(), String> {

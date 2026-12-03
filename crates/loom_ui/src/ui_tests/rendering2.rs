@@ -291,7 +291,7 @@ fn rendered_frame_window_toggle_and_gamma_in_the_title() {
     h.app.state.pending_render = None;
     h.app.state.rendered.progress = None;
     click_text(&mut h, "Rendered Frame Window", win, 0.0);
-    h.cmd(Command::GammaSettings { enabled: Some(true), output_gamma: None, override_gamma: None, use_system: None });
+    h.cmd(Command::GammaSettings { enabled: Some(true), output_gamma: None, override_gamma: None, use_system: None, display_gamma: None, affect_color_selectors: None, affect_material_editor: None });
     h.cmd(Command::Render { path: None, width: Some(8), height: Some(8) });
     assert!(h.app.state.rendered.open);
     assert!(h.app.state.rendered.title.contains("Display Gamma: 2.2"), "{}", h.app.state.rendered.title);

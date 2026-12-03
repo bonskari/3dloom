@@ -246,7 +246,7 @@ fn lighting_tab(ui: &mut egui::Ui, app: &mut LoomApp) {
     let vp = app.state.active().clone();
     let to = apply_to(ui, "lighting");
     let set = |app: &mut LoomApp, scene: Option<bool>, lights: Option<u32>, hw: Option<bool>| {
-        let _ = app.dispatch(Command::SetViewportLighting { apply_to: to.clone(), scene_lights: scene, default_lights: lights, hardware: hw, auto_selected: None });
+        let _ = app.dispatch(Command::SetViewportLighting { apply_to: to.clone(), scene_lights: scene, default_lights: lights, hardware: hw, auto_selected: None, exposure: None });
     };
     ui.separator();
     ui.label(egui::RichText::new("Illuminate Scene With").strong());
@@ -266,7 +266,7 @@ fn lighting_tab(ui: &mut egui::Ui, app: &mut LoomApp) {
     });
     let mut auto = vp.auto_selected_lights;
     if ui.checkbox(&mut auto, "Auto Display Selected Lights").on_hover_text("With the default lights, the selected lights light this shaded view").changed() {
-        let _ = app.dispatch(Command::SetViewportLighting { apply_to: to.clone(), scene_lights: None, default_lights: None, hardware: None, auto_selected: Some(auto) });
+        let _ = app.dispatch(Command::SetViewportLighting { apply_to: to.clone(), scene_lights: None, default_lights: None, hardware: None, auto_selected: Some(auto), exposure: None });
     }
     ui.separator();
     let mut shadows = vp.shadows;
@@ -311,6 +311,11 @@ fn lighting_tab(ui: &mut egui::Ui, app: &mut LoomApp) {
     let mut hw = vp.shading == Shading::Realistic;
     if ui.checkbox(&mut hw, "Enable Hardware Shading").on_hover_text("The view shows Realistic shading (lights, shadows) from the Bevy renderer").changed() {
         set(app, None, None, Some(hw));
+    }
+    // Shown only with hardware shading (the Realistic view), as the reference says.
+    let mut exposure = vp.exposure_in_viewport;
+    if ui.add_enabled(hw, egui::Checkbox::new(&mut exposure, "Enable Exposure Control in Viewport")).on_hover_text("The Realistic view shows the scene's exposure control").changed() {
+        let _ = app.dispatch(Command::SetViewportLighting { apply_to: to.clone(), scene_lights: None, default_lights: None, hardware: None, auto_selected: None, exposure: Some(exposure) });
     }
 }
 

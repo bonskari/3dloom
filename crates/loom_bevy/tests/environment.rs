@@ -89,7 +89,7 @@ fn fog_darkens_distant_objects() {
 
     let fog = Fog::Standard { color: [0.0; 3], near: 0.0, far: 1.0, exponential: false, fog_background: true };
     r.set_environment(&env(|e| e.fogs = vec![fog]));
-    let view = ViewEnv { ranges: Some([0.0, 300.0]), focus: None };
+    let view = ViewEnv { ranges: Some([0.0, 300.0]), focus: None, exposure: false };
     let fogged = render(&mut r, &cam, size, RenderOptions { view, ..Default::default() }, 2);
     let (n, f) = (at(&fogged, pn) / at(&plain, pn), at(&fogged, pf) / at(&plain, pf));
     assert!(n > 0.65, "the near box keeps most of its light: {n}");
@@ -278,7 +278,7 @@ fn depth_of_field_blurs_out_of_focus_edges() {
     let (fy, fx) = { let (x, y) = pixel(&cam, size, Vec3::new(45.0, 135.0, 5.0)); (y, x) };
     let sharp = render(&mut r, &cam, size, RenderOptions::default(), 1);
     r.set_environment(&env(|e| e.depth_of_field = Some(dof)));
-    let view = ViewEnv { ranges: None, focus: Some(50.0) };
+    let view = ViewEnv { ranges: None, focus: Some(50.0), exposure: false };
     let blurred = render(&mut r, &cam, size, RenderOptions { view, ..Default::default() }, 1);
     let (near_sharp, near_dof) = (soft(&sharp, ny, nx.saturating_sub(12), nx + 12), soft(&blurred, ny, nx.saturating_sub(12), nx + 12));
     let (far_sharp, far_dof) = (soft(&sharp, fy, fx.saturating_sub(12), fx + 12), soft(&blurred, fy, fx.saturating_sub(12), fx + 12));
@@ -534,4 +534,58 @@ fn use_environment_alpha_gives_the_background_the_maps_alpha() {
     let (cx, cy) = pixel(&cam, size, Vec3::new(0.0, -5.0, 5.0));
     assert_eq!(img.get_pixel(cx, cy).0[3], 255, "the box stays opaque");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A viewport shows the exposure control only when its view asks (Enable
+/// Exposure Control in Viewport); renders always do. Display Gamma 1.0
+/// (power 2.2) shows the viewport darker.
+#[test]
+fn viewport_exposure_control_and_display_gamma() {
+    let mut r = renderer!("viewport_exposure_control_and_display_gamma");
+    let b = loom_mesh::box_primitive(Vec3::splat(10.0));
+    r.sync(&[object(1, &b)]);
+    let size = (120, 80);
+    let cam = ViewCamera { view: Mat4::look_at_rh(Vec3::new(-25.0, -35.0, 30.0), Vec3::new(0.0, 0.0, 5.0), Vec3::Z), projection: Mat4::perspective_rh(40f32.to_radians(), 1.5, 0.5, 5000.0) };
+    let mean = |img: &image::RgbaImage| {
+        let v: Vec<f32> = img.pixels().filter(|p| p.0[3] == 255).map(|p| luma(p.0)).collect();
+        v.iter().sum::<f32>() / v.len().max(1) as f32
+    };
+    let shot = |r: &mut BevyRenderer, view: ViewEnv| {
+        r.set_view_environment(0, view);
+        for _ in 0..4 {
+            r.set_view(0, [size.0, size.1], &cam, [0.0; 4], true);
+            r.update();
+        }
+        mean(&r.read_view(0).unwrap())
+    };
+    let log = |brightness| Exposure { kind: ExposureKind::Logarithmic, process_background: false, brightness, contrast: 50.0, exposure_value: 0.0, mid_tones: 1.0, physical_scale: 1500.0, correction: None, desaturate_low: false, pseudo: None };
+    let with = |x: Option<Exposure>| env(|e| {
+        e.ambient = [0.2; 3];
+        e.exposure = x;
+    });
+    r.set_environment(&with(None));
+    let plain = shot(&mut r, ViewEnv::default());
+    r.set_environment(&with(Some(log(150.0))));
+    let off = shot(&mut r, ViewEnv::default());
+    assert!((off - plain).abs() < 3.0, "not asked: the view ignores the exposure control: {plain} vs {off}");
+    let on = shot(&mut r, ViewEnv { exposure: true, ..Default::default() });
+    r.set_environment(&with(Some(log(50.0))));
+    let on_dim = shot(&mut r, ViewEnv { exposure: true, ..Default::default() });
+    assert!(on > on_dim + 25.0, "asked: Brightness 150 brightens the view: {on_dim} -> {on}");
+    let render_up = {
+        r.set_environment(&with(Some(log(150.0))));
+        mean(&render(&mut r, &cam, size, RenderOptions::default(), 1))
+    };
+    r.set_environment(&with(Some(log(50.0))));
+    let render_dim = mean(&render(&mut r, &cam, size, RenderOptions::default(), 1));
+    assert!(render_up > render_dim + 25.0, "a render always uses it: {render_dim} -> {render_up}");
+
+    r.set_environment(&with(None));
+    r.set_display_gamma(Some(2.2));
+    let dark = shot(&mut r, ViewEnv::default());
+    assert!(dark < plain - 15.0, "Display Gamma 1.0 shows the view darker: {plain} -> {dark}");
+    let rendered = mean(&render(&mut r, &cam, size, RenderOptions::default(), 1));
+    r.set_display_gamma(None);
+    let rendered_plain = mean(&render(&mut r, &cam, size, RenderOptions::default(), 1));
+    assert!((rendered - rendered_plain).abs() < 3.0, "renders are not shown through it: {rendered_plain} vs {rendered}");
 }
