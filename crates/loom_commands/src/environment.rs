@@ -38,6 +38,7 @@ pub fn handles(c: &C) -> bool {
         C::EnvironmentDialogToggle
             | C::RenderingEffects
             | C::EnvironmentSettings { .. }
+            | C::SetEnvironmentMapGamma { .. }
             | C::ExposureControl { .. }
             | C::ExposureRenderPreview
             | C::PseudoColorParameters { .. }
@@ -197,6 +198,11 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
                 e.ambient.set(colour(c)?);
             }
             commit(state, "Environment", e)?;
+            Ok(environment_json(&state.scene.environment))
+        }
+        C::SetEnvironmentMapGamma { gamma, value } => {
+            e.map_gamma = crate::material::bitmap_gamma(&gamma, value)?;
+            commit(state, "Environment Map Gamma", e)?;
             Ok(environment_json(&state.scene.environment))
         }
         C::ExposureControl { kind, active, process_background, brightness, contrast, exposure_value, mid_tones, physical_scale, color_correction, correction_color, desaturate_low } => {
@@ -813,6 +819,7 @@ fn environment_json(e: &Environment) -> Value {
         "map": e.background_map,
         "use_map": e.use_map,
         "mapping": e.map_mapping,
+        "map_gamma": e.map_gamma,
         "tint": e.tint.get().to_array(),
         "level": e.level.get(),
         "ambient": e.ambient.get().to_array(),

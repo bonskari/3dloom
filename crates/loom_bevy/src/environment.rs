@@ -244,6 +244,9 @@ pub struct EnvSettings {
     pub background: [f32; 3],
     /// Use Map's bitmap file and its mapping.
     pub map: Option<(String, EnvMapping)>,
+    /// The power the map's colours are raised to for its gamma (Input
+    /// Gamma; None: read as stored).
+    pub map_power: Option<f32>,
     pub tint: [f32; 3],
     pub level: f32,
     pub ambient: [f32; 3],
@@ -455,6 +458,7 @@ impl EnvSettings {
         Self {
             background: rgb(e.background.get_at(t)),
             map: e.map().map(|p| (p.to_owned(), e.map_mapping)),
+            map_power: None,
             tint: rgb(e.tint.get_at(t)),
             level: e.level.get_at(t),
             ambient: rgb(e.ambient.get_at(t)),

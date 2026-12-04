@@ -399,6 +399,7 @@ impl LoomApp {
         env.resolve_gizmos(&self.state.scene);
         env.use_alpha = self.state.prefs.use_environment_alpha;
         env.filter_background = self.state.prefs.filter_background;
+        env.map_power = self.state.scene.environment_map_power();
         env
     }
 
@@ -476,11 +477,19 @@ impl LoomApp {
         let mut options = options;
         // A camera's Multi-Pass Depth of Field: its passes move the lens.
         if let Some(id) = self.multi_pass_camera(&req) {
-            if let Some(loom_scene::ObjectKind::Camera { mp_use_target, mp_focal_depth, mp_passes, mp_radius, target_distance, mp_effect, .. }) = self.state.scene.node(id).map(|n| &n.object) {
+            if let Some(loom_scene::ObjectKind::Camera { mp_use_target, mp_focal_depth, mp_passes, mp_radius, target_distance, mp_effect, mp_dof, .. }) = self.state.scene.node(id).map(|n| &n.object) {
                 if mp_effect.get() == 0 {
                     let focus = if mp_use_target.get() { loom_commands::camera::target_distance(&self.state.scene, id).unwrap_or(target_distance.get()) } else { mp_focal_depth.get() };
-                    options.lens = Some([mp_radius.get(), focus]);
+                    options.lens = Some(loom_bevy::Lens { radius: mp_radius.get(), focus, bias: mp_dof.sample_bias.get(), original: mp_dof.use_original_location.get() });
                     options.quality.passes = mp_passes.get().clamp(1, 64);
+                    // Scanline Renderer Params.
+                    if mp_dof.disable_antialiasing.get() {
+                        options.quality.antialiasing = false;
+                    }
+                    if mp_dof.disable_filtering.get() {
+                        options.quality.filter = loom_scene::render::AaFilter::Area;
+                        options.quality.filter_size = 1.0;
+                    }
                 }
             }
         }

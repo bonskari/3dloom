@@ -246,7 +246,15 @@ impl LoomApp {
         };
         let scene = TraceScene::new(tris, info, objects, surfaces, lighting, lin3(job.env.background));
         // Reflections and refractions that leave the scene see the Environment Map.
-        match job.env.map.as_ref().and_then(|(path, mapping)| image::open(path).ok().map(|i| (std::sync::Arc::new(i.to_rgba8()), *mapping))) {
+        // Read with the map's gamma, as the renderer's environment texture is.
+        let read = |path: &str| {
+            let mut img = image::open(path).ok()?.to_rgba8();
+            if let Some(p) = job.env.map_power {
+                loom_scene::maps::apply_gamma_power(&mut img, p);
+            }
+            Some(std::sync::Arc::new(img))
+        };
+        match job.env.map.as_ref().and_then(|(path, mapping)| read(path).map(|i| (i, *mapping))) {
             Some((img, mapping)) => scene.with_environment(img, mapping),
             None => scene,
         }

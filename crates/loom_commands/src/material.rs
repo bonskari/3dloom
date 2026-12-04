@@ -55,6 +55,7 @@ pub fn handles(c: &C) -> bool {
             | C::GetMaterial { .. }
             | C::DropBitmap { .. }
             | C::SetMaterialEditorOption { .. }
+            | C::SetMaterialEditorBackgroundFile { .. }
             | C::SetSampleType { .. }
             | C::SetMaterialEditorLightColor { .. }
             | C::PickMaterialFromObject
@@ -485,6 +486,19 @@ fn for_each_map_mut(m: &mut StandardMaterial, f: &mut dyn FnMut(&mut Map)) {
     }
 }
 
+/// A Select Bitmap Image File > Gamma choice: "own", "system" or
+/// "override" with its value (0.1-5).
+pub fn bitmap_gamma(gamma: &str, value: Option<f32>) -> Result<loom_scene::material::BitmapGamma, String> {
+    Ok(match (gamma.to_ascii_lowercase().as_str(), value) {
+        ("own", _) => loom_scene::material::BitmapGamma::Own,
+        ("system", _) => loom_scene::material::BitmapGamma::System,
+        ("override", Some(v)) if (0.1..=5.0).contains(&v) => loom_scene::material::BitmapGamma::Override(v),
+        ("override", Some(v)) => return Err(format!("override gamma {v}: 0.1 to 5")),
+        ("override", None) => return Err("override needs a value".into()),
+        (other, _) => return Err(format!("gamma \"{other}\": own, system or override")),
+    })
+}
+
 /// Every bitmap file the scene's materials use (with their sequences' files).
 pub fn bitmap_files(state: &AppState) -> Vec<String> {
     fn walk(map: &Map, out: &mut Vec<String>) {
@@ -745,14 +759,7 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             Ok(())
         }),
         C::SetBitmapGamma { map, gamma, value } => {
-            let g = match (gamma.to_ascii_lowercase().as_str(), value) {
-                ("own", _) => loom_scene::material::BitmapGamma::Own,
-                ("system", _) => loom_scene::material::BitmapGamma::System,
-                ("override", Some(v)) if (0.1..=5.0).contains(&v) => loom_scene::material::BitmapGamma::Override(v),
-                ("override", Some(v)) => return Err(format!("override gamma {v}: 0.1 to 5")),
-                ("override", None) => return Err("override needs a value".into()),
-                (other, _) => return Err(format!("gamma \"{other}\": own, system or override")),
-            };
+            let g = bitmap_gamma(&gamma, value)?;
             let set = |b: &mut Map| -> Result<(), String> {
                 if b.kind != MapType::Bitmap {
                     return Err("the map is not a Bitmap".into());
@@ -1467,6 +1474,10 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
                 None => state.scene.material_editor.options.set(&name, value)?,
             }
             Ok(json!({ "option": name, "value": value }))
+        }
+        C::SetMaterialEditorBackgroundFile { path } => {
+            state.scene.material_editor.options.custom_background_file = path.trim().to_owned();
+            Ok(json!({ "custom_background_file": path.trim() }))
         }
         C::SetMaterialEditorLightColor { which, rgb } => {
             state.scene.material_editor.options.set_color(&which, rgb)?;

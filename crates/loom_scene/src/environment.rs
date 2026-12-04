@@ -848,6 +848,8 @@ pub struct Environment {
     pub background_map: Option<String>,
     pub use_map: bool,
     pub map_mapping: EnvMapping,
+    /// The Environment Map's Select Bitmap Image File > Gamma choice.
+    pub map_gamma: crate::material::BitmapGamma,
     /// Global Lighting: Tint and Level multiply every light except ambient.
     pub tint: Param<Vec3>,
     pub level: Param<f32>,
@@ -865,6 +867,7 @@ impl Default for Environment {
             background_map: None,
             use_map: false,
             map_mapping: EnvMapping::Screen,
+            map_gamma: crate::material::BitmapGamma::System,
             tint: p(Vec3::ONE),
             level: p(1.0),
             // Black, as the reference: what no light reaches renders black.

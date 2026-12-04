@@ -572,6 +572,8 @@ pub enum ObjectKind {
         mp_effect: Param<u32>,
         #[serde(default)]
         mp_blur: CameraMotionBlur,
+        #[serde(default)]
+        mp_dof: CameraDof,
     },
     /// A group head (Group menu): a dummy whose children are the members.
     Group {
@@ -870,6 +872,26 @@ fn mp_passes() -> Param<u32> {
     p(12)
 }
 
+/// A camera's Multi-Pass Depth of Field Parameters past the Focal Depth
+/// group, Total Passes and Sample Radius: Use Original Location (the first
+/// pass at the camera itself), Sample Bias (0 draws the passes toward the
+/// centre of the Sample Radius, 1 out to it) and the Scanline Renderer
+/// Params, defaults as the reference's.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CameraDof {
+    pub use_original_location: Param<bool>,
+    pub sample_bias: Param<f32>,
+    pub disable_filtering: Param<bool>,
+    pub disable_antialiasing: Param<bool>,
+}
+
+impl Default for CameraDof {
+    fn default() -> Self {
+        Self { use_original_location: p(true), sample_bias: p(0.5), disable_filtering: p(false), disable_antialiasing: p(false) }
+    }
+}
+
 /// A camera's Multi-Pass Motion Blur Parameters: Total Passes renders at
 /// times spread over Duration (frames) about the frame, shifted by Bias
 /// (higher: more from the frames before), blended with dithered weights.
@@ -1102,6 +1124,7 @@ impl ObjectKind {
             mp_radius: one_f(),
             mp_effect: zero(),
             mp_blur: CameraMotionBlur::default(),
+            mp_dof: CameraDof::default(),
         }
     }
     /// A target camera aiming at `target`.
@@ -1609,7 +1632,7 @@ impl ObjectKind {
                 ("Length", f(length)), ("Width", f(width)), ("Length Segs", i(length_segs)), ("Width Segs", i(width_segs)),
             ("Generate Mapping Coords.", b(gen_mapping)),
             ],
-            Self::Camera { fov, fov_type, ortho, show_cone, show_horizon, show_ranges, near_range, far_range, clip_manually, near_clip, far_clip, target_distance, multi_pass, mp_use_target, mp_focal_depth, mp_passes, mp_radius, mp_effect, mp_blur, .. } => vec![
+            Self::Camera { fov, fov_type, ortho, show_cone, show_horizon, show_ranges, near_range, far_range, clip_manually, near_clip, far_clip, target_distance, multi_pass, mp_use_target, mp_focal_depth, mp_passes, mp_radius, mp_effect, mp_blur, mp_dof, .. } => vec![
                 ("Lens", Float(crate::camera::fov_to_lens(fov.get()))), ("FOV", f(fov)), ("FOV Direction", i(fov_type)), ("Orthographic Projection", b(ortho)),
                 ("Show Cone", b(show_cone)), ("Show Horizon", b(show_horizon)),
                 ("Show Ranges", b(show_ranges)), ("Near Range", f(near_range)), ("Far Range", f(far_range)),
@@ -1620,6 +1643,8 @@ impl ObjectKind {
                 ("Display Passes", b(&mp_blur.display_passes)), ("Motion Blur Total Passes", i(&mp_blur.passes)), ("Duration (frames)", f(&mp_blur.duration)),
                 ("Bias", f(&mp_blur.bias)), ("Normalize Weights", b(&mp_blur.normalize_weights)), ("Dither Strength", f(&mp_blur.dither)),
                 ("Tile Size", i(&mp_blur.tile_size)), ("Disable Filtering", b(&mp_blur.disable_filtering)), ("Disable Antialiasing", b(&mp_blur.disable_antialiasing)),
+                ("Use Original Location", b(&mp_dof.use_original_location)), ("Sample Bias", f(&mp_dof.sample_bias)),
+                ("DOF Disable Filtering", b(&mp_dof.disable_filtering)), ("DOF Disable Antialiasing", b(&mp_dof.disable_antialiasing)),
             ],
             Self::Group { .. } => Vec::new(),
             Self::Bone { length, width, height, taper, fins, bone_on, freeze_length, stretch, stretch_axis, stretch_flip, auto_align, correct_negative_stretch, axis } => vec![
@@ -1831,6 +1856,10 @@ impl ObjectKind {
             (Self::Camera { mp_blur, .. }, "Tile Size") => { mp_blur.tile_size.set((value.round().max(0.0) as u32).min(100)); ok }
             (Self::Camera { mp_blur, .. }, "Disable Filtering") => { bl(&mut mp_blur.disable_filtering); ok }
             (Self::Camera { mp_blur, .. }, "Disable Antialiasing") => { bl(&mut mp_blur.disable_antialiasing); ok }
+            (Self::Camera { mp_dof, .. }, "Use Original Location") => { bl(&mut mp_dof.use_original_location); ok }
+            (Self::Camera { mp_dof, .. }, "Sample Bias") => { mp_dof.sample_bias.set(v.clamp(0.0, 1.0)); ok }
+            (Self::Camera { mp_dof, .. }, "DOF Disable Filtering") => { bl(&mut mp_dof.disable_filtering); ok }
+            (Self::Camera { mp_dof, .. }, "DOF Disable Antialiasing") => { bl(&mut mp_dof.disable_antialiasing); ok }
             (Self::Rectangle { length, .. }, "Length") | (Self::Ellipse { length, .. }, "Length") => { fl(length, 0.0); ok }
             (Self::Rectangle { width, .. }, "Width") | (Self::Ellipse { width, .. }, "Width") => { fl(width, 0.0); ok }
             (Self::Rectangle { corner_radius, .. }, "Corner Radius") | (Self::NGon { corner_radius, .. }, "Corner Radius") => { fl(corner_radius, 0.0); ok }

@@ -30,6 +30,28 @@ pub fn jitter(pass: u32, passes: u32) -> [f32; 2] {
     [halton(pass + 1, 2) - 0.5, halton(pass + 1, 3) - 0.5]
 }
 
+/// A multi-pass Depth of Field's lens point for pass `pass` of `passes` on
+/// the unit disk: with `original` (Use Original Location) the first pass
+/// is the centre and the others spread; `bias` (Sample Bias, 0–1) puts the
+/// points at radius t ^ (1 - bias) of their even spread t: 0.5 spreads them
+/// evenly over the disk (as `disk`), 1 puts them on its rim, 0 draws them in.
+pub fn lens_point(pass: u32, passes: u32, bias: f32, original: bool) -> [f32; 2] {
+    let (i, n) = if original {
+        if pass == 0 || passes <= 1 {
+            return [0.0; 2];
+        }
+        (pass - 1, passes - 1)
+    } else {
+        if passes <= 1 {
+            return [0.0; 2];
+        }
+        (pass, passes)
+    };
+    let r = ((i as f32 + 0.5) / n as f32).powf(1.0 - bias.clamp(0.0, 1.0));
+    let a = i as f32 * 2.399_963;
+    [r * a.cos(), r * a.sin()]
+}
+
 /// Point `pass` of `passes` spread evenly over the unit disk (golden angle spiral).
 pub fn disk(pass: u32, passes: u32) -> [f32; 2] {
     if passes <= 1 {
@@ -314,6 +336,23 @@ pub fn ambient_occlusion(scene: &loom_bake::Bvh, world_from_clip: glam::Mat4, si
 
 #[cfg(test)]
 mod tests {
+
+    /// Use Original Location puts the first pass at the camera; Sample
+    /// Bias 0.5 spreads the others as evenly as `disk`, 1 out on the rim,
+    /// 0 nearer the centre.
+    #[test]
+    fn lens_points_follow_original_location_and_sample_bias() {
+        assert_eq!(lens_point(0, 12, 0.5, true), [0.0; 2]);
+        assert_ne!(lens_point(0, 12, 0.5, false), [0.0; 2], "off: the first pass is offset too");
+        for p in 0..12 {
+            let (a, b) = (lens_point(p, 12, 0.5, false), disk(p, 12));
+            assert!((a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5, "0.5: the even spread");
+        }
+        let mean = |bias: f32| (1..12).map(|p| lens_point(p, 12, bias, true)).map(|d| d[0].hypot(d[1])).sum::<f32>() / 11.0;
+        assert!((1..12).all(|p| (lens_point(p, 12, 1.0, true)[0].hypot(lens_point(p, 12, 1.0, true)[1]) - 1.0).abs() < 1e-5), "1: on the rim");
+        assert!(mean(0.0) < mean(0.5) && mean(0.5) < mean(1.0), "{} {} {}", mean(0.0), mean(0.5), mean(1.0));
+    }
+
     use super::*;
 
     #[test]

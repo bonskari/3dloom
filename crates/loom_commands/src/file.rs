@@ -267,12 +267,13 @@ impl SceneSettings {
             display: s.display.clone(),
             home_view: s.home_view,
             saved_views: s.saved_views.clone(),
-            file_properties: s.file_properties.clone(),
+            // Preferences > Files: off, the file keeps none.
+            file_properties: if s.prefs.save_file_properties { s.file_properties.clone() } else { Default::default() },
             time_tags: s.time_tags.clone(),
             degradation: s.degradation.clone(),
             time_config: s.time_config,
             scene_explorers: s.explorers.clone(),
-            schematic_views: s.schematics.clone(),
+            schematic_views: if s.prefs.save_schematic_view { s.schematics.clone() } else { Default::default() },
             walk_step: s.walk.step,
             walk_rotation: s.walk.rotation,
         }

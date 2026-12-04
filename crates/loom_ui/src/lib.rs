@@ -435,6 +435,8 @@ pub struct LoomApp {
     pub cube_press: Option<(egui::Pos2, bool)>,
     /// Viewport Background > Files...: the file picked, for the dialog's field.
     pub background_pick: Option<String>,
+    /// Material Editor Options > Custom Background: the file picked, for the dialog.
+    pub mtl_background_pick: Option<String>,
     /// The ViewCube's right-click menu: where it opened, for which viewport.
     pub cube_menu: Option<(egui::Pos2, usize)>,
     /// A camera viewport control drag is open as one scene undo step.
@@ -718,6 +720,7 @@ impl LoomApp {
             view_animation: None,
             cube_press: None,
             background_pick: None,
+            mtl_background_pick: None,
             cube_menu: None,
             camera_nav_open: false,
             nav_angle: None,

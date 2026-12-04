@@ -53,6 +53,8 @@ pub struct PreviewSetup {
     pub uv_tiling: f32,
     /// Video Color Check: unsafe NTSC colours black.
     pub video_check: bool,
+    /// Custom Background: the Options' bitmap stands in for the checker.
+    pub custom_background: bool,
 }
 
 impl PreviewSetup {
@@ -68,6 +70,7 @@ impl PreviewSetup {
             background: (!o.background).then_some(o.background_intensity),
             uv_tiling: o.uv_tiling.max(1) as f32,
             video_check: o.video_color_check,
+            custom_background: o.background && o.custom_background && !o.custom_background_file.is_empty(),
         }
     }
 }
@@ -256,6 +259,12 @@ fn shade(s: &Surface, ctx: &loom_scene::maps::Ctx, up: glam::Vec3, setup: &Previ
 /// editor's top (and back) light over the background; a Multi/Sub-Object
 /// material shows a patchwork of its sub-materials, a map level the map flat.
 pub fn preview_pixels(sample: &Sample, size: usize, setup: &PreviewSetup, images: &loom_scene::maps::Images) -> Vec<egui::Color32> {
+    preview_pixels_over(sample, size, setup, images, None)
+}
+
+/// As `preview_pixels`, `backdrop` (Custom Background) stretched over the
+/// slot behind the sample in place of the checker.
+pub fn preview_pixels_over(sample: &Sample, size: usize, setup: &PreviewSetup, images: &loom_scene::maps::Images, backdrop: Option<&loom_scene::maps::Image>) -> Vec<egui::Color32> {
     let mut px = Vec::with_capacity(size * size);
     let rot = glam::Mat3::from_rotation_x(setup.pitch) * glam::Mat3::from_rotation_y(setup.yaw);
     let inv = rot.transpose();
@@ -264,9 +273,13 @@ pub fn preview_pixels(sample: &Sample, size: usize, setup: &PreviewSetup, images
         for x in 0..size {
             let u = (x as f32 + 0.5) / size as f32 * 2.0 - 1.0;
             let v = 1.0 - (y as f32 + 0.5) / size as f32 * 2.0;
-            let bg = match setup.background {
-                Some(g) => glam::Vec3::splat(g),
-                None => glam::Vec3::splat(if ((x * 8 / size) + (y * 8 / size)).is_multiple_of(2) { 0.25 } else { 0.45 }),
+            let bg = match (setup.background, backdrop) {
+                (Some(g), _) => glam::Vec3::splat(g),
+                (None, Some(img)) => {
+                    let c = img.sample((x as f32 + 0.5) / size as f32, (y as f32 + 0.5) / size as f32);
+                    glam::Vec3::new(c[0], c[1], c[2])
+                }
+                (None, None) => glam::Vec3::splat(if ((x * 8 / size) + (y * 8 / size)).is_multiple_of(2) { 0.25 } else { 0.45 }),
             };
             let c = match sample {
                 Sample::Map(m) => {
@@ -366,19 +379,37 @@ fn material_sample(app: &LoomApp, id: Option<MaterialId>, fallback: &StandardMat
     Sample::Surfaces(surfaces)
 }
 
+/// A sample with the gamma its bitmaps are read with (Preferences > Gamma
+/// and LUT > Input Gamma, each bitmap's Gamma group).
+fn with_input_gamma(app: &LoomApp, sample: Sample) -> Sample {
+    let scene = &app.state.scene;
+    match sample {
+        Sample::Surfaces(s) => Sample::Surfaces(scene.with_input_gamma(s)),
+        Sample::Map(mut m) => {
+            scene.map_with_input_gamma(&mut m);
+            Sample::Map(m)
+        }
+    }
+}
+
 /// A preview texture, rebuilt only when what it shows changes.
 fn preview_texture(ctx: &egui::Context, app: &mut LoomApp, key_id: egui::Id, sample: &Sample, size: usize, setup: &PreviewSetup) -> egui::TextureHandle {
+    // Bitmaps are read with their Input Gamma, as in the scene.
+    let sample = &with_input_gamma(app, sample.clone());
     // Gamma and LUT > Affect Material Editor: the sample slots show the display gamma.
     let g = &app.state.scene.render.gamma;
     let power = g.display_power().filter(|_| g.affect_material_editor);
-    let key = format!("{sample:?}|{size}|{setup:?}|{}|{power:?}", app.state.bitmap_generation);
+    // Custom Background: the Options' bitmap behind the sample.
+    let backdrop_file = setup.custom_background.then(|| app.state.scene.material_editor.options.custom_background_file.clone());
+    let key = format!("{sample:?}|{size}|{setup:?}|{}|{power:?}|{backdrop_file:?}", app.state.bitmap_generation);
     if let Some((k, tex)) = ctx.data(|d| d.get_temp::<(String, egui::TextureHandle)>(key_id)) {
         if k == key {
             return tex;
         }
     }
     let images = sample_images(app, sample);
-    let mut pixels = preview_pixels(sample, size, setup, &images);
+    let backdrop = backdrop_file.and_then(|f| app.map_images(&Map::bitmap(&f, 100.0)).remove(&f).flatten());
+    let mut pixels = preview_pixels_over(sample, size, setup, &images, backdrop.as_deref());
     if let Some(p) = power {
         let lut = crate::rendered_frame::gamma_lut(p);
         for c in &mut pixels {
@@ -2730,11 +2761,23 @@ pub fn options(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
     let current = app.state.scene.material_editor.options.clone();
     let (start, mut o): (loom_scene::material::EditorOptions, loom_scene::material::EditorOptions) = ctx.data(|d| d.get_temp(id)).unwrap_or((current.clone(), current.clone()));
     let mut action = None;
+    // Custom Background's file button came back with a file.
+    if let Some(p) = app.mtl_background_pick.take() {
+        o.custom_background_file = p;
+    }
+    let mut pick_file = false;
     egui::Window::new("Material Editor Options").open(open).collapsible(false).resizable(false).show(ctx, |ui| {
         ui.checkbox(&mut o.manual_update, "Manual Update");
         ui.checkbox(&mut o.antialias, "Antialias");
         ui.checkbox(&mut o.simple_multi, "Simple Multi Display Below Top Level");
         ui.checkbox(&mut o.maps_as_2d, "Display Maps as 2D");
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut o.custom_background, "Custom Background");
+            let name = std::path::Path::new(&o.custom_background_file).file_name().map(|f| f.to_string_lossy().into_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "None".into());
+            if ui.button(name).on_hover_text("Choose the bitmap the sample slots show behind the sample").clicked() {
+                pick_file = true;
+            }
+        });
         // The sample slots' lights: colour swatches, multipliers, and the
         // Default buttons back to the initial settings.
         let initial = loom_scene::material::EditorOptions::default();
@@ -2799,6 +2842,7 @@ pub fn options(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
             ("Antialias", b(o.antialias)),
             ("Simple Multi Display Below Top Level", b(o.simple_multi)),
             ("Display Maps as 2D", b(o.maps_as_2d)),
+            ("Custom Background", b(o.custom_background)),
             ("Top Light Multiplier", o.top_multiplier as f64),
             ("Back Light Multiplier", o.back_multiplier as f64),
             ("Background Intensity", o.background_intensity as f64),
@@ -2813,6 +2857,7 @@ pub fn options(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
             let rgb = c.to_array().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
             let _ = app.dispatch(Command::SetMaterialEditorLightColor { which: which.into(), rgb });
         }
+        let _ = app.dispatch(Command::SetMaterialEditorBackgroundFile { path: o.custom_background_file.clone() });
     };
     match action {
         // Apply: everything but the Slots group.
@@ -2826,6 +2871,10 @@ pub fn options(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
             *open = false;
         }
         _ => {}
+    }
+    if pick_file && *open {
+        // The file dialog; it comes back here (the edits are kept).
+        app.state.dialog = Some(loom_commands::Dialog::MaterialEditorBackgroundFile);
     }
     if *open {
         ctx.data_mut(|d| d.insert_temp(id, (start, o)));

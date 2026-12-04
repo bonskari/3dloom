@@ -851,9 +851,9 @@ fn protractor_parameters(ui: &mut egui::Ui, app: &mut LoomApp, id: loom_scene::N
 fn camera_parameters(ui: &mut egui::Ui, app: &mut LoomApp, id: loom_scene::NodeId) {
     use loom_scene::camera::{fov_from_direction, fov_in_direction, FOV_DIRECTIONS, STOCK_LENSES};
     let Some(node) = app.state.scene.node(id) else { return };
-    let loom_scene::ObjectKind::Camera { fov, target, fov_type, ortho, show_cone, show_horizon, show_ranges, near_range, far_range, clip_manually, near_clip, far_clip, target_distance, multi_pass, mp_use_target, mp_focal_depth, mp_passes, mp_radius, mp_effect, mp_blur } = &node.object else { return };
+    let loom_scene::ObjectKind::Camera { fov, target, fov_type, ortho, show_cone, show_horizon, show_ranges, near_range, far_range, clip_manually, near_clip, far_clip, target_distance, multi_pass, mp_use_target, mp_focal_depth, mp_passes, mp_radius, mp_effect, mp_blur, mp_dof } = &node.object else { return };
     let (mp_on, mp_target, mp_depth, mp_n, mp_r) = (multi_pass.get(), mp_use_target.get(), mp_focal_depth.get(), mp_passes.get(), mp_radius.get());
-    let (effect, blur) = (mp_effect.get(), mp_blur.clone());
+    let (effect, blur, dof) = (mp_effect.get(), mp_blur.clone(), mp_dof.clone());
     let (fov, has_target, dir) = (fov.get(), target.is_some_and(|t| app.state.scene.node(t).is_some()), fov_type.get());
     let flags = [("Orthographic Projection", ortho.get()), ("Show Cone", show_cone.get()), ("Show Horizon", show_horizon.get())];
     let (ranges_on, ranges) = (show_ranges.get(), [("Near Range", near_range.get()), ("Far Range", far_range.get())]);
@@ -1028,7 +1028,17 @@ fn camera_parameters(ui: &mut egui::Ui, app: &mut LoomApp, id: loom_scene::NodeI
                 ui.label("Sample Radius:");
                 length(ui, app, "Sample Radius", mp_r);
                 ui.end_row();
+                ui.label("Sample Bias:");
+                let value = dof.sample_bias.get();
+                let mut v = value;
+                let r = ui.add(crate::spinner::spin(&mut v, 0.0..=1.0f32).speed(app.spinner_speed(0.01)).fixed_decimals(2));
+                spin(app, id, "Sample Bias", &r, v as f64, value as f64);
+                ui.end_row();
             });
+            check(ui, app, "Use Original Location", "Use Original Location", dof.use_original_location.get());
+            ui.label("Scanline Renderer Params");
+            check(ui, app, "DOF Disable Filtering", "Disable Filtering", dof.disable_filtering.get());
+            check(ui, app, "DOF Disable Antialiasing", "Disable Antialiasing", dof.disable_antialiasing.get());
         });
     });
 }

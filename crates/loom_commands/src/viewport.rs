@@ -551,6 +551,9 @@ pub enum Dialog {
     BackgroundFile,
     /// Environment > Environment Map: pick the background bitmap.
     EnvironmentMap,
+    /// Material Editor Options > Custom Background: pick the bitmap; then
+    /// back to the Options dialog.
+    MaterialEditorBackgroundFile,
     /// Effects > Merge: pick the scene file, then choose its effects.
     MergeEffectsFile,
     MergeEffects,

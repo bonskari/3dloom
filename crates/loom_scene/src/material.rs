@@ -1372,6 +1372,10 @@ pub struct EditorOptions {
     pub reflectance_display: bool,
     /// Manual Update: a sample slot shows a change only when it is clicked.
     pub manual_update: bool,
+    /// Custom Background: with Background on, the slots show this bitmap
+    /// behind the sample instead of the checker.
+    pub custom_background: bool,
+    pub custom_background_file: String,
 }
 
 impl Default for EditorOptions {
@@ -1395,6 +1399,8 @@ impl Default for EditorOptions {
             video_color_check: false,
             reflectance_display: true,
             manual_update: false,
+            custom_background: false,
+            custom_background_file: String::new(),
         }
     }
 }
@@ -1438,6 +1444,7 @@ impl EditorOptions {
             "Video Color Check" => self.video_color_check = on,
             "Display Reflectance & Transmittance" => self.reflectance_display = on,
             "Manual Update" => self.manual_update = on,
+            "Custom Background" => self.custom_background = on,
             other => return Err(format!("no Material Editor option \"{other}\"")),
         }
         Ok(())

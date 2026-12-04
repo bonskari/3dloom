@@ -19,6 +19,9 @@ struct St {
     /// Select Bitmap Image File > Gamma: 0 Use image's own gamma, 1 Use
     /// system default gamma, 2 Override, and the override's value.
     gamma: (u8, f32),
+    /// Select Bitmap Image File > Sequence (default off) and Preview (default on).
+    sequence: bool,
+    preview: bool,
 }
 
 /// A system dialog running on its own thread; the inner Option fills in when it returns
@@ -56,7 +59,7 @@ pub(crate) fn defaults(app: &LoomApp, dialog: Dialog, ext: &str) -> (PathBuf, St
         Dialog::SaveAnimation | Dialog::LoadAnimation => Some("Animations"),
         Dialog::RenderFile | Dialog::SaveRenderedImage | Dialog::ViewImageFile | Dialog::FileOutputFile { .. } | Dialog::RenderElementFile { .. } => Some("Render Output"),
         Dialog::ExpressionFile { .. } => Some("Expressions"),
-        Dialog::PickTexture | Dialog::BackgroundFile | Dialog::MaterialMap { .. } | Dialog::MaterialBitmap | Dialog::PickUvTexture | Dialog::BitmapFit | Dialog::LightBitmapFit { .. } => Some("Images"),
+        Dialog::PickTexture | Dialog::BackgroundFile | Dialog::MaterialEditorBackgroundFile | Dialog::MaterialMap { .. } | Dialog::MaterialBitmap | Dialog::PickUvTexture | Dialog::BitmapFit | Dialog::LightBitmapFit { .. } => Some("Images"),
         Dialog::OpenMaterialLibrary | Dialog::MergeMaterialLibrary | Dialog::SaveMaterialLibrary => Some("Materials"),
         Dialog::PhotometricWeb { .. } => Some("Photometric"),
         Dialog::SaveRenderPreset | Dialog::LoadRenderPreset => Some("Render Presets"),
@@ -75,7 +78,7 @@ pub(crate) fn defaults(app: &LoomApp, dialog: Dialog, ext: &str) -> (PathBuf, St
         Dialog::ImportFile => "import",
         Dialog::ExportFile | Dialog::ExportSelected => "export",
         Dialog::RenderFile | Dialog::SaveRenderedImage | Dialog::FileOutputFile { .. } | Dialog::RenderElementFile { .. } => "renderoutput",
-        Dialog::PickTexture | Dialog::BackgroundFile | Dialog::MaterialMap { .. } | Dialog::MaterialBitmap | Dialog::PickUvTexture | Dialog::BitmapFit | Dialog::LightBitmapFit { .. } => "sceneassets/images",
+        Dialog::PickTexture | Dialog::BackgroundFile | Dialog::MaterialEditorBackgroundFile | Dialog::MaterialMap { .. } | Dialog::MaterialBitmap | Dialog::PickUvTexture | Dialog::BitmapFit | Dialog::LightBitmapFit { .. } => "sceneassets/images",
         Dialog::ArchiveFile => "archives",
         Dialog::PhotometricWeb { .. } => "sceneassets/photometric",
         _ => "",
@@ -148,6 +151,7 @@ fn purpose(dialog: Dialog) -> (&'static str, &'static str, &'static str) {
         Dialog::InheritContainerFile => ("Inherit Container", "loomc", "Open"),
         Dialog::PickTexture => ("Select Bitmap Image File", IMAGES_READ, "Open"),
         Dialog::BackgroundFile => ("Select Background Image", IMAGES_READ, "Open"),
+        Dialog::MaterialEditorBackgroundFile => ("Select Bitmap Image File", IMAGES_READ, "Open"),
         Dialog::EnvironmentMap => ("Select Environment Map", IMAGES_READ, "Open"),
         Dialog::MaterialMap { .. } | Dialog::MaterialBitmap => ("Select Bitmap Image File", IMAGES_READ, "Open"),
         Dialog::PickUvTexture => ("Pick Texture", IMAGES_READ, "Open"),
@@ -294,9 +298,9 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, dialog: Dialog, open: &mut b
     let id = egui::Id::new("file_dialog");
     let mut st: St = ctx.data(|d| d.get_temp(id)).unwrap_or_else(|| {
         let (dir, name) = defaults(app, dialog, ext);
-        St { dir_text: dir.to_string_lossy().into_owned(), dir, name, gamma: (1, loom_scene::render::DISPLAY_GAMMA) }
+        St { dir_text: dir.to_string_lossy().into_owned(), dir, name, gamma: (1, loom_scene::render::DISPLAY_GAMMA), sequence: false, preview: true }
     });
-    let bitmap = matches!(dialog, Dialog::MaterialMap { .. } | Dialog::MaterialBitmap);
+    let bitmap = matches!(dialog, Dialog::MaterialMap { .. } | Dialog::MaterialBitmap | Dialog::EnvironmentMap);
     let mut done = false;
     let mut chosen: Option<PathBuf> = None;
     egui::Window::new(title).open(open).resizable(true).default_width(520.0).show(ctx, |ui| {
@@ -386,6 +390,26 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, dialog: Dialog, open: &mut b
                     });
                 });
             });
+            let file = st.dir.join(st.name.trim());
+            let picked = !st.name.trim().is_empty() && file.is_file();
+            ui.horizontal(|ui| {
+                // Sequence: available when the file starts a numbered sequence (a map's Bitmap).
+                let sequence = dialog == Dialog::MaterialBitmap && picked && loom_commands::render_output::sequence_files(&file.to_string_lossy(), true).is_ok_and(|(f, _)| f.len() > 1);
+                if !sequence {
+                    st.sequence = false;
+                }
+                ui.add_enabled(sequence, egui::Checkbox::new(&mut st.sequence, "Sequence"));
+                ui.checkbox(&mut st.preview, "Preview");
+            });
+            // The image window (a thumbnail), Statistics and Location.
+            let info = picked.then(|| bitmap_info(ctx, app, &file)).flatten();
+            if let (true, Some((tex, _))) = (st.preview, &info) {
+                let s = tex.size_vec2();
+                let k = (THUMBNAIL / s.x.max(s.y)).min(1.0);
+                ui.image((tex.id(), s * k));
+            }
+            ui.label(format!("Statistics: {}", info.as_ref().map(|i| i.1.clone()).unwrap_or_default()));
+            ui.label(format!("Location: {}", if picked { file.to_string_lossy().into_owned() } else { String::new() }));
         }
         ui.horizontal(|ui| {
             if ui.add_enabled(!st.name.trim().is_empty(), egui::Button::new(ok_label)).clicked() {
@@ -402,14 +426,30 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, dialog: Dialog, open: &mut b
         if gamma.is_some() {
             app.state.undo.begin("Select Bitmap Image File");
         }
-        let applied = apply(ctx, app, dialog, path);
+        let applied = if dialog == Dialog::MaterialBitmap && st.sequence {
+            // Sequence: the numbered files from this one on are the Bitmap's frames.
+            if let Some(parent) = path.parent() {
+                app.file_dir = parent.to_path_buf();
+            }
+            match app.dispatch(Command::SetMapBitmap { path: path.to_string_lossy().into_owned(), sequence: Some(true) }) {
+                Ok(_) => true,
+                Err(e) => {
+                    app.state.status_prompt = e;
+                    false
+                }
+            }
+        } else {
+            apply(ctx, app, dialog, path)
+        };
         if let (true, Some((choice, value))) = (applied, gamma) {
             let map = match dialog {
                 Dialog::MaterialMap { channel } => loom_scene::material::MAP_CHANNELS.get(channel as usize).map(|(n, _)| (*n).to_owned()),
                 _ => None,
             };
             let gamma = ["own", "system", "override"][choice.min(2) as usize].to_owned();
-            if let Err(e) = app.dispatch(Command::SetBitmapGamma { map, gamma, value: (choice == 2).then_some(value) }) {
+            let value = (choice == 2).then_some(value);
+            let cmd = if dialog == Dialog::EnvironmentMap { Command::SetEnvironmentMapGamma { gamma, value } } else { Command::SetBitmapGamma { map, gamma, value } };
+            if let Err(e) = app.dispatch(cmd) {
                 app.state.status_prompt = e;
             }
         }
@@ -432,6 +472,55 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, dialog: Dialog, open: &mut b
     }
 }
 
+/// The longest side of the Select Bitmap Image File thumbnail, in points.
+const THUMBNAIL: f32 = 128.0;
+
+/// Select Bitmap Image File: the picked image's thumbnail (shown through
+/// the Display Gamma while Gamma/LUT Correction is on) and its Statistics
+/// (resolution, colour depth, image type); None when it cannot be read.
+fn bitmap_info(ctx: &egui::Context, app: &LoomApp, file: &Path) -> Option<(egui::TextureHandle, String)> {
+    let date = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+    let power = app.state.scene.render.gamma.display_power();
+    let key = format!("{}|{date:?}|{power:?}", file.display());
+    let id = egui::Id::new("select_bitmap_info");
+    if let Some((k, info)) = ctx.data(|d| d.get_temp::<(String, Option<(egui::TextureHandle, String)>)>(id)) {
+        if k == key {
+            return info;
+        }
+    }
+    let info = image::open(file).ok().map(|img| {
+        use image::ColorType as T;
+        let depth = match img.color() {
+            T::L8 => "Grayscale 8 Bits/Pixel",
+            T::La8 => "Grayscale + Alpha 8 Bits/Channel",
+            T::L16 => "Grayscale 16 Bits/Pixel",
+            T::La16 => "Grayscale + Alpha 16 Bits/Channel",
+            T::Rgb8 => "RGB Color 8 Bits/Channel",
+            T::Rgba8 => "RGBA Color 8 Bits/Channel",
+            T::Rgb16 => "RGB Color 16 Bits/Channel",
+            T::Rgba16 => "RGBA Color 16 Bits/Channel",
+            T::Rgb32F => "RGB Color 32 Bits/Channel (Float)",
+            T::Rgba32F => "RGBA Color 32 Bits/Channel (Float)",
+            _ => "Color",
+        };
+        let stats = format!("{}x{}, {depth}, Single Image", img.width(), img.height());
+        let thumb = img.thumbnail(THUMBNAIL as u32, THUMBNAIL as u32).to_rgba8();
+        let mut rgba = thumb.as_raw().clone();
+        if let Some(p) = power {
+            let lut = crate::rendered_frame::gamma_lut(p);
+            for px in rgba.chunks_exact_mut(4) {
+                for c in &mut px[..3] {
+                    *c = lut[*c as usize];
+                }
+            }
+        }
+        let ci = egui::ColorImage::from_rgba_unmultiplied([thumb.width() as usize, thumb.height() as usize], &rgba);
+        (ctx.load_texture("select_bitmap_thumbnail", ci, egui::TextureOptions::LINEAR), stats)
+    });
+    ctx.data_mut(|d| d.insert_temp(id, (key, info.clone())));
+    info
+}
+
 /// Runs what the chosen file is for. True when the dialog can close; false
 /// when it stays (an error went to the prompt) or another dialog took over
 /// (Merge shows the file's objects first).
@@ -449,6 +538,12 @@ fn apply(ctx: &egui::Context, app: &mut LoomApp, dialog: Dialog, mut path: PathB
         // Back to the Viewport Background dialog with the file in its field.
         app.background_pick = Some(path.to_string_lossy().into_owned());
         app.state.dialog = Some(Dialog::ViewportBackground);
+        return true;
+    }
+    if dialog == Dialog::MaterialEditorBackgroundFile {
+        // Back to Material Editor Options with the file for Custom Background.
+        app.mtl_background_pick = Some(path.to_string_lossy().into_owned());
+        app.state.dialog = Some(Dialog::MaterialEditorOptions);
         return true;
     }
     if dialog == Dialog::PickTexture {

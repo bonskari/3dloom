@@ -690,6 +690,16 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         },
         C::AddToContainer { id, nodes } => add_to_container(state, id.map(NodeId), nodes.map(|v| v.into_iter().map(NodeId).collect())),
         C::RemoveFromContainer { nodes } => remove_from_container(state, nodes.map(|v| v.into_iter().map(NodeId).collect())),
+        C::SelectContentsContainer => {
+            // The nearest Container above each selected object.
+            let ids: Vec<u64> = state.selection.iter().filter_map(|s| state.scene.ancestors(*s).into_iter().find(|a| state.scene.node(*a).is_some_and(|n| n.container.is_some()))).map(|c| c.0).collect();
+            if ids.is_empty() {
+                return Err("no selected object is in a Container".into());
+            }
+            crate::execute::execute(state, C::SelectNodes { ids, op: crate::SelectOp::Replace })
+        }
+        C::MakeContainerUnique { id } => make_container_unique(state, id.map(NodeId), false),
+        C::MergeContainerSource { id } => make_container_unique(state, id.map(NodeId), true),
         _ => Err("not a transform tool command".into()),
     }
 }
@@ -1637,6 +1647,39 @@ fn reload_container(state: &mut AppState, id: Option<NodeId>) -> Result<Value, S
     }
     commit(state, "Reload Container", Change::Group(changes))?;
     Ok(json!({ "container": cid.0, "reloaded_nodes": count }))
+}
+
+/// Make All Content Unique (`merge` off): the container opens and leaves
+/// its definition file, its contents as they are now local. Merge Container
+/// Source (`merge` on): first its contents become the file's most recently
+/// saved ones. One undo step.
+fn make_container_unique(state: &mut AppState, id: Option<NodeId>, merge: bool) -> Result<Value, String> {
+    let cid = resolve_container_id(state, id)?;
+    let node = state.scene.node(cid).ok_or_else(|| missing(cid))?;
+    let before = node.props();
+    let mut after = before.clone();
+    let info = after.container.as_mut().ok_or("not a Container")?;
+    if info.path.is_empty() {
+        return Err("the container has no definition file".into());
+    }
+    let name = if merge { "Merge Container Source" } else { "Make All Content Unique" };
+    let mut changes = Vec::new();
+    if merge || info.unloaded {
+        let saved = read_definition(&info.path, cid).ok_or_else(|| format!("{}: cannot read the definition", info.path))?;
+        let inside = state.scene.descendants(cid);
+        // An object taken out of the container since stays where it is.
+        let saved: Vec<Node> = saved.into_iter().filter(|n| inside.contains(&n.id) || state.scene.node(n.id).is_none()).collect();
+        changes.extend(inside.into_iter().rev().map(Change::RemoveNode));
+        changes.extend(saved.into_iter().map(Change::AddNode));
+    }
+    info.path.clear();
+    info.open = true;
+    info.unloaded = false;
+    info.saved_children.clear();
+    changes.insert(0, Change::SetNodeProps { id: cid, before: Box::new(before), after: Box::new(after) });
+    commit(state, name, Change::Group(changes))?;
+    state.selection.retain(|s| state.scene.node(*s).is_some());
+    Ok(json!({ "container": cid.0, "status": state.scene.node(cid).and_then(|n| n.container.as_ref()).map(|c| c.status()) }))
 }
 
 /// Close saves the definition first; a closed container's contents select

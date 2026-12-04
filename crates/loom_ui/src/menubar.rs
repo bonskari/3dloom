@@ -458,6 +458,14 @@ fn containers_menu(ui: &mut egui::Ui, app: &mut LoomApp) {
             let _ = app.dispatch(Command::CreateContainer { name: None, path: None });
             ui.close_menu();
         }
+        // Select Content's Container: the selection is in a container.
+        let content = app.state.selection.iter().any(|s| app.state.scene.ancestors(*s).iter().any(|a| app.state.scene.node(*a).is_some_and(|n| n.container.is_some())));
+        if ui.add_enabled(content, egui::Button::new("Select Content's Container")).clicked() {
+            if let Err(e) = app.dispatch(Command::SelectContentsContainer) {
+                app.last_error = Some(format!("Select Content's Container: {e}"));
+            }
+            ui.close_menu();
+        }
         ui.separator();
         let loaded = info.as_ref().is_some_and(|c| !c.unloaded);
         if ui.add_enabled(info.as_ref().is_some_and(|c| c.unloaded), egui::Button::new("Load Container")).clicked() {
@@ -475,6 +483,21 @@ fn containers_menu(ui: &mut egui::Ui, app: &mut LoomApp) {
         if ui.add_enabled(open, egui::Button::new("Close Container")).clicked() {
             if let Err(e) = app.dispatch(Command::SetContainerOpen { id: id.map(|c| c.0), open: false }) {
                 app.last_error = Some(format!("Close Container: {e}"));
+            }
+            ui.close_menu();
+        }
+        // Update: a closed container takes its definition's latest saved contents.
+        let closed_def = loaded && !open && info.as_ref().is_some_and(|c| !c.path.is_empty());
+        if ui.add_enabled(closed_def, egui::Button::new("Update Container")).clicked() {
+            if let Err(e) = app.dispatch(Command::ReloadContainer { id: id.map(|c| c.0) }) {
+                app.last_error = Some(format!("Update Container: {e}"));
+            }
+            ui.close_menu();
+        }
+        let has_def = info.as_ref().is_some_and(|c| !c.path.is_empty());
+        if ui.add_enabled(has_def && !open, egui::Button::new("Make All Content Unique")).clicked() {
+            if let Err(e) = app.dispatch(Command::MakeContainerUnique { id: id.map(|c| c.0) }) {
+                app.last_error = Some(format!("Make All Content Unique: {e}"));
             }
             ui.close_menu();
         }
@@ -511,6 +534,15 @@ fn containers_menu(ui: &mut egui::Ui, app: &mut LoomApp) {
             let _ = app.dispatch(Command::SetContainerOverrideProperties { id: id.map(|c| c.0), on: !over });
             ui.close_menu();
         }
+        ui.separator();
+        sub(ui, app, "Inherited Content", |ui, app| {
+            if ui.add_enabled(has_def, egui::Button::new("Merge Container Source")).clicked() {
+                if let Err(e) = app.dispatch(Command::MergeContainerSource { id: id.map(|c| c.0) }) {
+                    app.last_error = Some(format!("Merge Container Source: {e}"));
+                }
+                ui.close_menu();
+            }
+        });
     });
 }
 

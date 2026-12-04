@@ -251,6 +251,17 @@ pub fn is_plain_bitmap(map: &Map) -> bool {
     map.kind == MapType::Bitmap && !map.crop.apply && !map.coords.mirror[0] && !map.coords.mirror[1] && map.output == crate::map_params::MapOutput::default() && map.channels.plain() && map.gamma_power.is_none()
 }
 
+/// 8-bit RGBA pixels with their colour (not alpha) raised to `power`, as a
+/// bitmap is read for its gamma (`GammaSettings::bitmap_power`).
+pub fn apply_gamma_power(rgba: &mut [u8], power: f32) {
+    let lut: Vec<u8> = (0..256).map(|v| ((v as f32 / 255.0).powf(power) * 255.0).round().clamp(0.0, 255.0) as u8).collect();
+    for px in rgba.chunks_exact_mut(4) {
+        for c in &mut px[..3] {
+            *c = lut[*c as usize];
+        }
+    }
+}
+
 /// The gamma an image file holds, if its format stores one: a PNG's gAMA
 /// chunk, a Targa's extension area Gamma Value.
 pub fn file_gamma(path: &std::path::Path) -> Option<f32> {

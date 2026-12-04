@@ -1046,6 +1046,11 @@ pub struct Prefs {
     /// scene shows is read again when its date changes (default on as the
     /// reference says).
     pub reload_textures_on_change: bool,
+    /// Preferences > Files: Save Schematic View (the Schematic Views are
+    /// saved with the scene file) and Save File Properties (File >
+    /// File Properties is saved with it), both default on.
+    pub save_schematic_view: bool,
+    pub save_file_properties: bool,
     /// Preferences > Rendering > Messages: Write Messages to File, the
     /// .log file, Append to File (off: the first message of a session
     /// starts the file anew).
@@ -1189,6 +1194,8 @@ impl Default for Prefs {
             increment_on_save: false,
             zoom_extents_on_import: true,
             reload_textures_on_change: true,
+            save_schematic_view: true,
+            save_file_properties: true,
             render_log: false,
             render_log_path: None,
             render_log_append: false,
@@ -1322,6 +1329,8 @@ impl Prefs {
             "Increment on Save" => b(self.increment_on_save),
             "Zoom Extents on Import" => b(self.zoom_extents_on_import),
             "Reload Textures on Change" => b(self.reload_textures_on_change),
+            "Save Schematic View" => b(self.save_schematic_view),
+            "Save File Properties" => b(self.save_file_properties),
             "Container Display Status in Viewports" => self.container_status_display as f64,
             "Transform Gizmos" => b(self.gizmos.enabled),
             "Show Axis Labels" => b(self.gizmos.show_axis_labels),
@@ -1439,6 +1448,8 @@ impl Prefs {
             "Increment on Save" => self.increment_on_save = on,
             "Zoom Extents on Import" => self.zoom_extents_on_import = on,
             "Reload Textures on Change" => self.reload_textures_on_change = on,
+            "Save Schematic View" => self.save_schematic_view = on,
+            "Save File Properties" => self.save_file_properties = on,
             "Container Display Status in Viewports" => self.container_status_display = v.clamp(0.0, 2.0).round() as u8,
             "Transform Gizmos" => self.gizmos.enabled = on,
             "Show Axis Labels" => self.gizmos.show_axis_labels = on,

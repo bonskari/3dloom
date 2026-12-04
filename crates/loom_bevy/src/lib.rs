@@ -105,10 +105,22 @@ pub struct RenderOptions {
     pub traced_shadows: Vec<u64>,
     /// Lights (node ids) left dark in this render.
     pub lights_off: Vec<u64>,
-    /// Multi-pass Depth of Field: (Sample Radius, focal distance) in scene
-    /// units. Each pass moves the camera to its point of a disk of that
-    /// radius, keeping the focal plane where it is in the frame.
-    pub lens: Option<[f32; 2]>,
+    /// Multi-pass Depth of Field. Each pass moves the camera to its point
+    /// of a disk of the Sample Radius, keeping the focal plane where it is
+    /// in the frame.
+    pub lens: Option<Lens>,
+}
+
+/// A camera's multi-pass Depth of Field lens.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lens {
+    /// Sample Radius and the focal distance, in scene units.
+    pub radius: f32,
+    pub focus: f32,
+    /// Sample Bias, 0–1 (0.5 spreads the passes evenly over the disk).
+    pub bias: f32,
+    /// Use Original Location: the first pass at the camera itself.
+    pub original: bool,
 }
 
 /// What a lit Render Element keeps of each material.
@@ -828,10 +840,10 @@ impl BevyRenderer {
         if *env == self.env {
             return;
         }
-        let map_changed = env.map != self.env.map;
+        let map_changed = env.map != self.env.map || env.map_power != self.env.map_power;
         self.env = env.clone();
         if map_changed {
-            self.env_map = env.map.as_ref().and_then(|(p, _)| self.env_texture(p));
+            self.env_map = env.map.as_ref().and_then(|(p, _)| self.env_texture(p, env.map_power));
         }
         if !env.exposure.is_some_and(|x| x.meters()) {
             self.metered.clear();
@@ -1418,10 +1430,15 @@ impl BevyRenderer {
         &self.images
     }
 
-    fn env_texture(&mut self, path: &str) -> Option<Handle<Image>> {
+    /// The Environment Map's texture, its colours raised to `power` for its gamma.
+    fn env_texture(&mut self, path: &str, power: Option<f32>) -> Option<Handle<Image>> {
         let img = image::open(path).ok()?.to_rgba8();
         let (width, height) = img.dimensions();
-        self.texture_from(&format!("env:{path}"), TextureFormat::Rgba8UnormSrgb, [false; 2], None, || loom_scene::maps::Image::new(width, height, img.into_raw()))
+        let mut rgba = img.into_raw();
+        if let Some(p) = power {
+            loom_scene::maps::apply_gamma_power(&mut rgba, p);
+        }
+        self.texture_from(&format!("env:{path}:{power:?}"), TextureFormat::Rgba8UnormSrgb, [false; 2], None, || loom_scene::maps::Image::new(width, height, rgba))
     }
 
     /// An image as a Bevy texture, made once per key; decal axes clamp. A
@@ -1748,10 +1765,10 @@ impl BevyRenderer {
         let (m, dx, dy) = (margin as f32, j[0] / ss * fx, j[1] / ss * fy);
         let mut sub = [sub[0] - m * fx + dx, sub[1] - m * fy + dy, sub[2] + m * fx + dx, sub[3] + m * fy + dy];
         let mut lens_camera = *camera;
-        if let Some([radius, focus]) = o.lens.filter(|l| l[0] > 0.0 && l[1] > 0.0) {
+        if let Some(Lens { radius, focus, bias, original }) = o.lens.filter(|l| l.radius > 0.0 && l.focus > 0.0) {
             // This pass's lens point: the camera moves by it in its own plane,
             // and the frame by as much as that moves a point at the focal distance.
-            let d = quality::disk(pass, o.passes());
+            let d = quality::lens_point(pass, o.passes(), bias, original);
             let (ox, oy) = (d[0] * radius, d[1] * radius);
             lens_camera.view = bevy::math::Mat4::from_translation(Vec3::new(-ox, -oy, 0.0)) * camera.view;
             let (tx, ty) = (1.0 / camera.projection.x_axis.x, 1.0 / camera.projection.y_axis.y);

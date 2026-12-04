@@ -492,18 +492,36 @@ impl Scene {
         if !g.enabled {
             return surfaces;
         }
-        let each = |s: &mut crate::material::Surface| {
-            s.for_each_map_mut(&mut |m| {
-                if m.kind == crate::material::MapType::Bitmap {
-                    m.gamma_power = g.bitmap_power(m.gamma, || crate::maps::file_gamma(std::path::Path::new(&m.path)));
-                }
-            })
-        };
+        let each = |s: &mut crate::material::Surface| s.for_each_map_mut(&mut |m| self.bitmap_input_gamma(m));
         match &mut surfaces {
             crate::material::Surfaces::Single(s) => each(s),
             crate::material::Surfaces::PerId(m) => m.values_mut().for_each(each),
         }
         surfaces
+    }
+
+    /// A map's bitmap (not its component maps) with the gamma it is read
+    /// with: Preferences > Gamma and LUT > Input Gamma and its Gamma group.
+    pub fn bitmap_input_gamma(&self, m: &mut crate::material::Map) {
+        if m.kind == crate::material::MapType::Bitmap {
+            m.gamma_power = self.render.gamma.bitmap_power(m.gamma, || crate::maps::file_gamma(std::path::Path::new(&m.path)));
+        }
+    }
+
+    /// A map and its component maps with the gamma their bitmaps are read with.
+    pub fn map_with_input_gamma(&self, m: &mut crate::material::Map) {
+        self.bitmap_input_gamma(m);
+        for s in m.sub_maps.iter_mut().chain(m.extra_maps.iter_mut()).flatten() {
+            self.map_with_input_gamma(s);
+        }
+    }
+
+    /// The power the Environment Map's (display-encoded) values are raised
+    /// to for its gamma (its Gamma group, else the system Input Gamma); None
+    /// without a map or when it is read as stored.
+    pub fn environment_map_power(&self) -> Option<f32> {
+        let path = self.environment.map()?;
+        self.render.gamma.bitmap_power(self.environment.map_gamma, || crate::maps::file_gamma(std::path::Path::new(path)))
     }
 
     pub fn new() -> Self {
