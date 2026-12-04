@@ -473,7 +473,7 @@ fn composite(ui: &mut egui::Ui, app: &mut LoomApp, map: &Map) {
     // The top layer first, as the reference stacks them.
     for (i, layer) in map.layers.iter().enumerate().rev() {
         let n = i + 1;
-        crate::command_panel::rollout(ui, &format!("Layer {n}"), true, |ui| {
+        crate::command_panel::rollout(ui, &layer.title(n), true, |ui| {
             ui.horizontal(|ui| {
                 let mut shown = layer.visible;
                 if ui.checkbox(&mut shown, "Visible").on_hover_text("Hide this layer").changed() {
@@ -484,6 +484,9 @@ fn composite(ui: &mut egui::Ui, app: &mut LoomApp, map: &Map) {
                 }
                 if ui.button("Duplicate").on_hover_text("Duplicate this layer").clicked() {
                     set(app, "Duplicate Layer", n as f64);
+                }
+                if ui.button("Rename").on_hover_text("Rename this layer").clicked() {
+                    ui.data_mut(|d| d.insert_temp(rename_id(), Some((n, layer.name.clone()))));
                 }
             });
             ui.horizontal(|ui| {
@@ -507,6 +510,33 @@ fn composite(ui: &mut egui::Ui, app: &mut LoomApp, map: &Map) {
             combo(ui, app, "Blend Mode:", &format!("Layer {n} Blend Mode"), layer.blend, &BLEND_MODES);
         });
     }
+}
+
+fn rename_id() -> egui::Id {
+    egui::Id::new("composite_layer_rename")
+}
+
+/// Rename this layer's small dialog: the layer's name (shown before
+/// "Layer n"), OK / Cancel.
+pub(super) fn rename_layer_dialog(ctx: &egui::Context, app: &mut LoomApp) {
+    let Some((n, mut name)) = ctx.data(|d| d.get_temp::<Option<(usize, String)>>(rename_id())).flatten() else { return };
+    let mut close = false;
+    egui::Window::new("Rename Layer").collapsible(false).resizable(false).show(ctx, |ui| {
+        let r = ui.text_edit_singleline(&mut name);
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.horizontal(|ui| {
+            if ui.button("OK").clicked() || enter {
+                if let Err(e) = app.dispatch(Command::RenameCompositeLayer { layer: n as u32, name: name.clone() }) {
+                    app.state.status_prompt = e;
+                }
+                close = true;
+            }
+            if ui.button("Cancel").clicked() {
+                close = true;
+            }
+        });
+    });
+    ctx.data_mut(|d| d.insert_temp(rename_id(), (!close).then_some((n, name))));
 }
 
 fn falloff(ui: &mut egui::Ui, app: &mut LoomApp, map: &Map) {

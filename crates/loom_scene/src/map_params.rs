@@ -91,11 +91,24 @@ pub struct CompositeLayer {
     pub opacity: f32,
     /// Index into `BLEND_MODES`.
     pub blend: u8,
+    /// Rename this layer: the name shown before "Layer n" (empty: none).
+    pub name: String,
 }
 
 impl Default for CompositeLayer {
     fn default() -> Self {
-        Self { visible: true, mask_visible: true, opacity: 100.0, blend: 0 }
+        Self { visible: true, mask_visible: true, opacity: 100.0, blend: 0, name: String::new() }
+    }
+}
+
+impl CompositeLayer {
+    /// The layer's title: "Layer n", a name given going before it ("Decal Layer 3").
+    pub fn title(&self, n: usize) -> String {
+        if self.name.trim().is_empty() {
+            format!("Layer {n}")
+        } else {
+            format!("{} Layer {n}", self.name.trim())
+        }
     }
 }
 

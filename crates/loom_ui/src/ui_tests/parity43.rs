@@ -310,3 +310,40 @@ fn camera_depth_of_field_sampling_parameters() {
     assert!(!o.use_original_location.get() && o.disable_antialiasing.get() && !o.disable_filtering.get(), "{o:?}");
     assert!((o.sample_bias.get() - 0.8).abs() < 1e-4, "{}", o.sample_bias.get());
 }
+
+/// Material Editor > Utilities: Condense Material Editor Slots keeps the
+/// slots of materials objects use (moved to the front), Reset Material
+/// Editor Slots gives every slot a default material, and Restore Material
+/// Editor Slots brings back the slots before either.
+#[test]
+fn material_editor_utilities_reset_condense_restore_slots() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1600.0));
+    material_editor(&mut h);
+    // Slot 2 on the box; slot 1 edited but on no object.
+    h.cmd(Command::MaterialEditorSlot { slot: 0 });
+    h.cmd(Command::SetMaterialColor { slot: Some(0), which: "Diffuse".into(), rgb: [255, 0, 0] });
+    h.cmd(Command::MaterialEditorSlot { slot: 1 });
+    h.cmd(Command::SetMaterialColor { slot: Some(1), which: "Diffuse".into(), rgb: [0, 255, 0] });
+    h.cmd(Command::AssignMaterialToSelection);
+    h.frames(2);
+    let before = h.app.state.scene.material_editor.slots.clone();
+    let used = before[1].expect("slot 2's material");
+    assert!(before[0].is_some());
+    let utility = |h: &mut Harness, label: &str| {
+        let win = material_editor_rect(h);
+        click_text(h, "Utilities", win, 0.0);
+        h.click(h.find(Role::Button, label).center());
+        h.frames(2);
+    };
+    utility(&mut h, "Condense Material Editor Slots");
+    let slots = &h.app.state.scene.material_editor.slots;
+    assert_eq!(slots[0], Some(used), "the used material first");
+    assert!(slots[1..].iter().all(|s| s.is_none()), "the rest default: {slots:?}");
+    utility(&mut h, "Restore Material Editor Slots");
+    assert_eq!(h.app.state.scene.material_editor.slots, before, "restored");
+    utility(&mut h, "Reset Material Editor Slots");
+    assert!(h.app.state.scene.material_editor.slots.iter().all(|s| s.is_none()));
+    utility(&mut h, "Restore Material Editor Slots");
+    assert_eq!(h.app.state.scene.material_editor.slots, before);
+}

@@ -44,6 +44,7 @@ pub fn handles(c: &C) -> bool {
             | C::SetMapColor { .. }
             | C::SwapMapColors
             | C::SetMapBitmap { .. }
+            | C::RenameCompositeLayer { .. }
             | C::ReloadBitmaps
             | C::SetMaterialMapEnabled { .. }
             | C::SetBitmapGamma { .. }
@@ -64,6 +65,9 @@ pub fn handles(c: &C) -> bool {
             | C::MaterialMakeUnique
             | C::PutMaterialToScene
             | C::SelectByMaterial
+            | C::ResetMaterialEditorSlots
+            | C::CondenseMaterialEditorSlots
+            | C::RestoreMaterialEditorSlots
             | C::MultiSubSort { .. }
             | C::CleanMultiMaterial { .. }
             | C::BitmapPathEditor
@@ -497,6 +501,29 @@ pub fn bitmap_gamma(gamma: &str, value: Option<f32>) -> Result<loom_scene::mater
         ("override", None) => return Err("override needs a value".into()),
         (other, _) => return Err(format!("gamma \"{other}\": own, system or override")),
     })
+}
+
+/// Reset (`condense` off) / Condense Material Editor Slots: every slot a
+/// default material, or only the slots of materials objects use kept,
+/// moved to the front; the slots before go to the Restore buffer.
+fn clear_slots(state: &mut AppState, condense: bool) -> Result<Value, String> {
+    let ed = &state.scene.material_editor;
+    state.material_slots_buffer = Some((ed.slots.clone(), state.scene.materials.clone()));
+    let mut slots: Vec<Option<MaterialId>> = Vec::new();
+    if condense {
+        // The materials objects use, in slot order, each once.
+        for id in ed.slots.iter().flatten() {
+            if !slots.contains(&Some(*id)) && !users_of(state, *id).is_empty() {
+                slots.push(Some(*id));
+            }
+        }
+    }
+    slots.resize(ed.slots.len(), None);
+    let ed = &mut state.scene.material_editor;
+    ed.slots = slots;
+    ed.active = 0;
+    ed.path.clear();
+    Ok(json!({ "slots": ed.slots.iter().flatten().count() }))
 }
 
 /// Every bitmap file the scene's materials use (with their sequences' files).
@@ -990,6 +1017,14 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             m.path = m.time.files.first().cloned().unwrap_or(path);
             Ok(())
         }),
+        C::RenameCompositeLayer { layer, name } => edit_map(state, "Rename Layer", |m| {
+            if m.kind != MapType::Composite {
+                return Err("the map at this level is not a Composite".into());
+            }
+            let l = (layer as usize).checked_sub(1).and_then(|i| m.layers.get_mut(i)).ok_or_else(|| format!("no layer {layer}"))?;
+            l.name = name.trim().to_owned();
+            Ok(())
+        }),
         C::ReloadBitmaps => {
             state.bitmap_generation += 1;
             state.mesh_dirty = true;
@@ -1235,6 +1270,20 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
                 return Err("no object uses this material".into());
             }
             execute_select(state, ids)
+        }
+        C::ResetMaterialEditorSlots => clear_slots(state, false),
+        C::CondenseMaterialEditorSlots => clear_slots(state, true),
+        C::RestoreMaterialEditorSlots => {
+            let (slots, lib) = state.material_slots_buffer.clone().ok_or("nothing to restore: no Reset or Condense Material Editor Slots yet")?;
+            // After File > Reset the buffered materials come back too.
+            for (id, m) in lib.iter() {
+                state.scene.materials.entry(*id).or_insert_with(|| m.clone());
+            }
+            let ed = &mut state.scene.material_editor;
+            ed.slots = slots;
+            ed.active = 0;
+            ed.path.clear();
+            Ok(json!({ "slots": ed.slots.iter().flatten().count() }))
         }
         C::RenderMap { width, height, path } => {
             if !(1..=8192).contains(&width) || !(1..=8192).contains(&height) {

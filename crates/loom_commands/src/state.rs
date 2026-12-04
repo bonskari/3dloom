@@ -2247,6 +2247,10 @@ pub struct AppState {
     pub material_library: crate::material_library::MaterialLibraryState,
     /// Type button right-click Copy / Cut: what Paste puts back.
     pub material_clip: Option<crate::material::MaterialClip>,
+    /// Material Editor > Utilities: the slots (and the materials they held)
+    /// before the last Reset / Condense Material Editor Slots, for Restore.
+    /// Not saved with the scene, so it outlives File > Reset.
+    pub material_slots_buffer: Option<(Vec<Option<loom_scene::MaterialId>>, loom_scene::material::MaterialLibrary)>,
     /// Render asked about missing map coordinates: its path / width / height for Continue.
     pub coords_pending_render: Option<(Option<String>, Option<u32>, Option<u32>)>,
     /// Continue was chosen: the next Render skips the check.
@@ -2773,6 +2777,7 @@ impl AppState {
             material_explorer_open: false,
             bitmap_path_editor_open: false,
             material_library: Default::default(),
+            material_slots_buffer: None,
             material_clip: None,
             coords_pending_render: None,
             missing_coords_continue: false,

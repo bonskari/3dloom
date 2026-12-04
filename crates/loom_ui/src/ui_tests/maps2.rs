@@ -255,3 +255,26 @@ fn normal_bump_swap_red_and_green_toggles() {
     h.frames(2);
     assert!(diffuse(&h).params.swap_red_green);
 }
+
+/// Composite map > Rename this layer: a small dialog names the layer; the
+/// name goes before "Layer n" ("Decal Layer 1"), one undo step.
+#[test]
+fn composite_layer_rename() {
+    let mut h = Harness::new();
+    pick_diffuse_map(&mut h, "Composite");
+    assert!(diffuse(&h).layers[0].name.is_empty(), "no name by default");
+    h.click(h.find(Role::Button, "Rename").center());
+    h.frames(2);
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Rename Layer"))).expect("the rename dialog");
+    let field = h.widgets.iter().find(|(r, _, w)| *r == Role::TextInput && win.contains_rect(*w)).map(|w| w.2).expect("its name field");
+    h.click(field.center());
+    h.run(vec![egui::Event::Text("Decal".into())]);
+    let undo = h.app.state.undo.len();
+    let ok = h.find_all(Role::Button, "OK").into_iter().find(|r| win.contains_rect(*r)).expect("OK");
+    h.click(ok.center());
+    h.frames(2);
+    assert_eq!(diffuse(&h).layers[0].name, "Decal");
+    assert_eq!(h.app.state.undo.len(), undo + 1);
+    assert!(h.text_rect("Decal Layer 1", material_editor_rect(&h)).is_some(), "the rollout's title");
+    assert!(h.text_rects("Rename Layer").is_empty(), "the dialog closed");
+}

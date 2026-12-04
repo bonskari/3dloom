@@ -617,6 +617,7 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, open: &mut bool) {
     });
     // A sample slot dropped outside the editor: onto an object or its selected polygons.
     drop_outside(ctx, app, r.as_ref().map(|r| r.rect));
+    map_rollouts::rename_layer_dialog(ctx, app);
 }
 
 fn drop_outside(ctx: &egui::Context, app: &mut LoomApp, editor: Option<egui::Rect>) {
@@ -686,9 +687,33 @@ fn menu(ui: &mut egui::Ui, app: &mut LoomApp) {
             }
         });
         ui.menu_button("Utilities", |ui| {
+            if ui.button("Render Map...").clicked() {
+                app.state.dialog = Some(Dialog::RenderMap);
+                ui.close_menu();
+            }
+            if ui.button("Select Objects by Material").clicked() {
+                if let Err(e) = app.dispatch(Command::SelectByMaterial) {
+                    app.state.status_prompt = e;
+                }
+                ui.close_menu();
+            }
             if ui.button("Clean MultiMaterial...").clicked() {
                 app.state.dialog = Some(Dialog::CleanMultiMaterial);
                 ui.close_menu();
+            }
+            ui.separator();
+            for (label, cmd) in [
+                ("Reset Material Editor Slots", Command::ResetMaterialEditorSlots),
+                ("Condense Material Editor Slots", Command::CondenseMaterialEditorSlots),
+                ("Restore Material Editor Slots", Command::RestoreMaterialEditorSlots),
+            ] {
+                let enabled = !matches!(cmd, Command::RestoreMaterialEditorSlots) || app.state.material_slots_buffer.is_some();
+                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                    if let Err(e) = app.dispatch(cmd) {
+                        app.state.status_prompt = e;
+                    }
+                    ui.close_menu();
+                }
             }
         });
         ui.menu_button("Options", |ui| {
