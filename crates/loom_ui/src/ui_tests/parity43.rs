@@ -241,9 +241,10 @@ fn select_bitmap_dialog_preview_statistics_and_sequence() {
     click_text(&mut h, "File name:", SCREEN, 40.0);
     h.run(vec![egui::Event::Text("seq0001.png".into())]);
     h.frames(3);
-    assert!(h.text_rect("Statistics: 6x4, RGBA Color 8 Bits/Channel, Single Image", SCREEN).is_some(), "the statistics line");
+    let lines: Vec<String> = h.widgets.iter().filter(|(_, t, _)| t.starts_with("Statistics") || t.starts_with("Location")).map(|w| format!("{} {:?}", w.1, w.2)).collect();
+    assert!(h.widgets.iter().any(|(_, t, _)| t == "Statistics: 6x4, RGBA Color 8 Bits/Channel, Single Image"), "the statistics line: {lines:?}");
     let location = format!("Location: {}", d.join("seq0001.png").display());
-    assert!(h.text_rect(&location, SCREEN).is_some(), "the location line");
+    assert!(h.widgets.iter().any(|(_, t, _)| *t == location), "the location line: {lines:?}");
     let thumb = |h: &Harness, from: usize| h.textures[from..].iter().any(|(_, t)| matches!(&t.image, egui::ImageData::Color(c) if t.pos.is_none() && (c.size[0] as i64 * 2 - c.size[1] as i64 * 3).abs() <= 3));
     assert!(thumb(&h, uploads), "Preview: the 6 x 4 image's thumbnail");
     h.click(h.find(Role::CheckBox, "Sequence").center());
