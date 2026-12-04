@@ -572,8 +572,9 @@ pub enum ObjectKind {
         mp_effect: Param<u32>,
         #[serde(default)]
         mp_blur: CameraMotionBlur,
+        /// Boxed: kept off the size of every object kind.
         #[serde(default)]
-        mp_dof: CameraDof,
+        mp_dof: Box<CameraDof>,
     },
     /// A group head (Group menu): a dummy whose children are the members.
     Group {
@@ -1124,7 +1125,7 @@ impl ObjectKind {
             mp_radius: one_f(),
             mp_effect: zero(),
             mp_blur: CameraMotionBlur::default(),
-            mp_dof: CameraDof::default(),
+            mp_dof: Box::default(),
         }
     }
     /// A target camera aiming at `target`.
