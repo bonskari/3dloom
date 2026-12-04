@@ -4041,7 +4041,11 @@ fn choose_file(h: &mut Harness, path: &std::path::Path, button: &str) {
     // Replace the offered name.
     h.run(vec![egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }]);
     h.run(vec![egui::Event::Text(path.to_string_lossy().into_owned())]);
-    click_text(h, button, SCREEN, 0.0);
+    // A picked bitmap's thumbnail shows from the next frame and moves the
+    // buttons down (past SCREEN in a taller window).
+    h.frames(2);
+    let screen = h.screen;
+    click_text(h, button, screen, 0.0);
 }
 
 /// File > Export to .fbx shows the FBX Export options; a click on Triangulate

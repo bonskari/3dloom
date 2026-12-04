@@ -395,7 +395,13 @@ fn with_input_gamma(app: &LoomApp, sample: Sample) -> Sample {
 /// A preview texture, rebuilt only when what it shows changes.
 fn preview_texture(ctx: &egui::Context, app: &mut LoomApp, key_id: egui::Id, sample: &Sample, size: usize, setup: &PreviewSetup) -> egui::TextureHandle {
     // Bitmaps are read with their Input Gamma, as in the scene.
-    let sample = &with_input_gamma(app, sample.clone());
+    let resolved;
+    let sample = if app.state.scene.render.gamma.enabled {
+        resolved = with_input_gamma(app, sample.clone());
+        &resolved
+    } else {
+        sample
+    };
     // Gamma and LUT > Affect Material Editor: the sample slots show the display gamma.
     let g = &app.state.scene.render.gamma;
     let power = g.display_power().filter(|_| g.affect_material_editor);
