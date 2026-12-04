@@ -339,24 +339,54 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, dialog: Dialog, open: &mut b
         }
         dirs.sort();
         files.sort();
-        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-            for d in &dirs {
-                let label = format!("[{}]", d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-                let r = ui.selectable_label(false, label);
-                if r.double_clicked() {
-                    st.dir = d.clone();
-                    st.dir_text = st.dir.to_string_lossy().into_owned();
-                }
-            }
-            for f in &files {
-                let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let r = ui.selectable_label(st.name == name, &name);
-                if r.clicked() {
-                    st.name = name.clone();
-                }
-                if r.double_clicked() {
-                    chosen = Some(f.clone());
-                }
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                egui::ScrollArea::vertical().max_height(260.0).max_width(if bitmap { 280.0 } else { f32::INFINITY }).show(ui, |ui| {
+                    for d in &dirs {
+                        let label = format!("[{}]", d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                        let r = ui.selectable_label(false, label);
+                        if r.double_clicked() {
+                            st.dir = d.clone();
+                            st.dir_text = st.dir.to_string_lossy().into_owned();
+                        }
+                    }
+                    for f in &files {
+                        let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let r = ui.selectable_label(st.name == name, &name);
+                        if r.clicked() {
+                            st.name = name.clone();
+                        }
+                        if r.double_clicked() {
+                            chosen = Some(f.clone());
+                        }
+                    }
+                });
+            });
+            if bitmap {
+                // Beside the list: Sequence and Preview, the image window
+                // (a thumbnail), Statistics and Location.
+                ui.vertical(|ui| {
+                    ui.set_max_width(240.0);
+                    let file = st.dir.join(st.name.trim());
+                    let picked = !st.name.trim().is_empty() && file.is_file();
+                    ui.horizontal(|ui| {
+                        // Sequence: available when the file starts a numbered sequence (a map's Bitmap).
+                        let sequence = dialog == Dialog::MaterialBitmap && picked && loom_commands::render_output::sequence_files(&file.to_string_lossy(), true).is_ok_and(|(f, _)| f.len() > 1);
+                        if !sequence {
+                            st.sequence = false;
+                        }
+                        ui.add_enabled(sequence, egui::Checkbox::new(&mut st.sequence, "Sequence"));
+                        ui.checkbox(&mut st.preview, "Preview");
+                    });
+                    let info = picked.then(|| bitmap_info(ctx, app, &file)).flatten();
+                    if let (true, Some((tex, _))) = (st.preview, &info) {
+                        let s = tex.size_vec2();
+                        let k = (THUMBNAIL / s.x.max(s.y)).min(1.0);
+                        ui.image((tex.id(), s * k));
+                    }
+                    ui.label(format!("Statistics: {}", info.as_ref().map(|i| i.1.clone()).unwrap_or_default()));
+                    ui.label(format!("Location: {}", if picked { file.to_string_lossy().into_owned() } else { String::new() }));
+                });
             }
         });
         ui.horizontal(|ui| {
@@ -390,26 +420,6 @@ pub fn show(ctx: &egui::Context, app: &mut LoomApp, dialog: Dialog, open: &mut b
                     });
                 });
             });
-            let file = st.dir.join(st.name.trim());
-            let picked = !st.name.trim().is_empty() && file.is_file();
-            ui.horizontal(|ui| {
-                // Sequence: available when the file starts a numbered sequence (a map's Bitmap).
-                let sequence = dialog == Dialog::MaterialBitmap && picked && loom_commands::render_output::sequence_files(&file.to_string_lossy(), true).is_ok_and(|(f, _)| f.len() > 1);
-                if !sequence {
-                    st.sequence = false;
-                }
-                ui.add_enabled(sequence, egui::Checkbox::new(&mut st.sequence, "Sequence"));
-                ui.checkbox(&mut st.preview, "Preview");
-            });
-            // The image window (a thumbnail), Statistics and Location.
-            let info = picked.then(|| bitmap_info(ctx, app, &file)).flatten();
-            if let (true, Some((tex, _))) = (st.preview, &info) {
-                let s = tex.size_vec2();
-                let k = (THUMBNAIL / s.x.max(s.y)).min(1.0);
-                ui.image((tex.id(), s * k));
-            }
-            ui.label(format!("Statistics: {}", info.as_ref().map(|i| i.1.clone()).unwrap_or_default()));
-            ui.label(format!("Location: {}", if picked { file.to_string_lossy().into_owned() } else { String::new() }));
         }
         ui.horizontal(|ui| {
             if ui.add_enabled(!st.name.trim().is_empty(), egui::Button::new(ok_label)).clicked() {

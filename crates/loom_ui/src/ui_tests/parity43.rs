@@ -248,7 +248,9 @@ fn select_bitmap_dialog_preview_statistics_and_sequence() {
     let thumb = |h: &Harness, from: usize| h.textures[from..].iter().any(|(_, t)| matches!(&t.image, egui::ImageData::Color(c) if t.pos.is_none() && (c.size[0] as i64 * 2 - c.size[1] as i64 * 3).abs() <= 3));
     assert!(thumb(&h, uploads), "Preview: the 6 x 4 image's thumbnail");
     h.click(h.find(Role::CheckBox, "Sequence").center());
-    click_text(&mut h, "Open", SCREEN, 0.0);
+    // (below SCREEN: the dialog is taller with the thumbnail)
+    let screen = h.screen;
+    click_text(&mut h, "Open", screen, 0.0);
     assert_eq!(h.app.state.dialog, None);
     let map = editor_material(&h).map("Diffuse Color").cloned().unwrap();
     assert_eq!(map.time.files.len(), 3, "the numbered files: {:?}", map.time.files);
