@@ -54,6 +54,7 @@ mod parity39;
 mod parity40;
 mod parity41;
 mod parity42;
+mod parity43;
 
 const SCREEN: egui::Rect = egui::Rect { min: egui::pos2(0.0, 0.0), max: egui::pos2(1280.0, 800.0) };
 

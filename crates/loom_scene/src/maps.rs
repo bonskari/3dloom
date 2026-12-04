@@ -880,6 +880,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An image's colours (not its alpha) raised to a gamma power, as
+    /// the Environment Map is read for its gamma.
+    #[test]
+    fn gamma_power_on_pixels() {
+        let mut px = vec![128, 0, 255, 100];
+        apply_gamma_power(&mut px, 1.0 / 2.2);
+        assert_eq!(px[0], ((128.0f32 / 255.0).powf(1.0 / 2.2) * 255.0).round() as u8);
+        assert_eq!(&px[1..], &[0, 255, 100], "black and white stay, alpha as stored");
+    }
+
     /// A bitmap read with a gamma other than 2.2 has its colours raised to
     /// gamma / 2.2 (alpha kept), and is no longer a plain GPU texture.
     #[test]
