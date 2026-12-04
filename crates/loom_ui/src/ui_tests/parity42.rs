@@ -117,8 +117,11 @@ fn select_bitmap_dialog_gamma_group() {
     h.frames(2);
     click_text(&mut h, "File name:", SCREEN, 40.0);
     h.run(vec![egui::Event::Text("wood.png".into())]);
+    // The typed file's thumbnail shows from the next frame and moves Open down.
+    h.frames(2);
     let undo = h.app.state.undo.len();
-    click_text(&mut h, "Open", SCREEN, 0.0);
+    let screen = h.screen;
+    click_text(&mut h, "Open", screen, 0.0);
     assert_eq!(h.app.state.dialog, None);
     let map = editor_material(&h).map("Diffuse Color").cloned().unwrap();
     assert!(map.path.ends_with("wood.png"), "{}", map.path);
