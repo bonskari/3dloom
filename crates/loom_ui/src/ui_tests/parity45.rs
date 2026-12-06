@@ -245,3 +245,47 @@ fn attribute_holder_holds_attributes_that_drive_wired_parameters() {
     let height = h.app.state.scene.node(id).unwrap().object.parameters().into_iter().find(|(k, _)| *k == "Height").map(|(_, v)| v.as_f64()).unwrap();
     assert!((height - 42.0).abs() < 1e-3, "the wired Height follows: {height}");
 }
+
+/// A viewport's Use Environment Background shows the Environment Map read
+/// with its gamma, as renders read it: Preferences > Gamma and LUT with
+/// Input Gamma 1.0 shows a 128 grey map brighter (128 ^ (1 / 2.2)).
+#[test]
+fn environment_background_honours_the_input_gamma() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1200.0));
+    let d = std::env::temp_dir().join(format!("loom-parity45-envbg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let p = d.join("grey.png");
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([128, 128, 128, 255])).save(&p).unwrap();
+    h.cmd(Command::EnvironmentSettings { background: None, map: Some(p.to_string_lossy().into_owned()), use_map: Some(true), mapping: None, tint: None, level: None, ambient: None });
+    h.cmd(Command::SetViewportBackground { path: None, use_environment: Some(true), aspect: None, lock: None, display: Some(true), all_views: Some(true) });
+    h.frames(2);
+    let uploaded = |h: &Harness, from: usize| -> Vec<u8> {
+        h.textures[from..].iter().filter_map(|(_, t)| match &t.image {
+            egui::ImageData::Color(c) if t.pos.is_none() && c.size == [4, 4] => Some(c.pixels[5].r()),
+            _ => None,
+        }).collect()
+    };
+    assert!(uploaded(&h, 0).contains(&128), "as stored while correction is off: {:?}", uploaded(&h, 0));
+    h.cmd(Command::Preferences);
+    h.frames(2);
+    let win = h.ctx.memory(|m| m.area_rect(egui::Id::new("Preference Settings"))).unwrap();
+    h.click(h.text_rect("Gamma and LUT", win).expect("the tab").center());
+    h.frames(2);
+    h.click(h.find(Role::CheckBox, "Enable Gamma/LUT Correction").center());
+    h.frames(2);
+    let r = h.spinner_after("Input Gamma:");
+    h.click(r.center());
+    h.mods = egui::Modifiers::COMMAND;
+    h.key(egui::Key::A);
+    h.mods = egui::Modifiers::NONE;
+    h.run(vec![egui::Event::Text("1".into())]);
+    h.key(egui::Key::Enter);
+    h.frames(2);
+    h.click(h.find(Role::Button, "OK").center());
+    h.frames(3);
+    let want = ((128.0f32 / 255.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+    assert!(uploaded(&h, 0).contains(&want), "read with gamma 1.0: {:?} (want {want})", uploaded(&h, 0));
+    let _ = std::fs::remove_dir_all(&d);
+}

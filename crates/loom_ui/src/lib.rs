@@ -473,8 +473,8 @@ pub struct LoomApp {
     /// The last command picked from a quad menu (its quadrant title repeats it).
     pub quad_last: Option<quad_menu::Last>,
     /// Loaded viewport background images, keyed by path, version and, for an environment background, its
-    /// (Filter, Low Res) preferences.
-    pub background_textures: std::collections::HashMap<(String, u32, Option<(bool, bool)>), Option<egui::TextureHandle>>,
+    /// (Filter, Low Res) preferences and the gamma power it is read with (bits).
+    pub background_textures: std::collections::HashMap<(String, u32, Option<(bool, bool, Option<u32>)>), Option<egui::TextureHandle>>,
     /// Show Map in Viewport bitmaps decoded once per path.
     pub bitmap_cache: std::collections::HashMap<String, Option<std::sync::Arc<loom_render::Bitmap>>>,
     /// Maps baked to textures (cropped / placed / mirrored bitmaps, procedural maps), by texture key.
@@ -1559,23 +1559,27 @@ impl LoomApp {
 
     /// The environment background map of a viewport: filtered or not and,
     /// with Low Res Environment Background, at half its width and height
-    /// (Preferences > Viewports).
+    /// (Preferences > Viewports); read with the Environment Map's gamma (its
+    /// Gamma group, else the system Input Gamma) as renders read it.
     pub fn env_background_texture(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
         let p = &self.state.prefs;
-        let opts = (p.filter_env_background, p.low_res_env_background);
+        let opts = (p.filter_env_background, p.low_res_env_background, self.state.scene.environment_map_power().map(f32::to_bits));
         self.load_background(ctx, path, 0, Some(opts))
     }
 
-    fn load_background(&mut self, ctx: &egui::Context, path: &str, version: u32, env: Option<(bool, bool)>) -> Option<egui::TextureHandle> {
+    fn load_background(&mut self, ctx: &egui::Context, path: &str, version: u32, env: Option<(bool, bool, Option<u32>)>) -> Option<egui::TextureHandle> {
         let key = (path.to_owned(), version, env);
         if let Some(t) = self.background_textures.get(&key) {
             return t.clone();
         }
         let found = self.state.paths.resolve_bitmap(path).unwrap_or_else(|| std::path::PathBuf::from(path));
         let loaded = image::open(found).ok().map(|img| {
-            let (filter, low_res) = env.unwrap_or((true, false));
+            let (filter, low_res, power) = env.unwrap_or((true, false, None));
             let img = if low_res { img.resize_exact((img.width() / 2).max(1), (img.height() / 2).max(1), image::imageops::FilterType::Triangle) } else { img };
-            let rgba = img.to_rgba8();
+            let mut rgba = img.to_rgba8();
+            if let Some(p) = power {
+                loom_scene::maps::apply_gamma_power(&mut rgba, f32::from_bits(p));
+            }
             let size = [rgba.width() as usize, rgba.height() as usize];
             let ci = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
             ctx.load_texture(format!("bg:{path}:{version}:{env:?}"), ci, if filter { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST })
