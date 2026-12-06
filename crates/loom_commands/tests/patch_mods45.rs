@@ -87,7 +87,7 @@ fn patch_select_vertex_level_and_get_selection_and_open_edges() {
 #[test]
 fn patch_select_by_material_id() {
     let mut s = AppState::new();
-    let id = quad_patch(&mut s);
+    quad_patch(&mut s);
     execute(&mut s, Command::AddModifier { name: "Patch Select".into() }).unwrap();
     execute(&mut s, Command::ModifierSubobjectLevel { index: 0, level: 4 }).unwrap();
     execute(&mut s, Command::PatchSelectById { id: 1, op: SelectOp::Replace }).unwrap();

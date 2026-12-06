@@ -994,7 +994,9 @@ pub fn sync_selection(state: &mut AppState) {
     let ids: Vec<NodeId> = state.selection.iter().copied().collect();
     let level = sub_level_of(state.selection_mode);
     for id in ids {
-        let Some(node) = state.scene.node(id) else { continue };
+        if state.scene.node(id).is_none() {
+            continue;
+        }
         let raw: Vec<u32> = crate::poly::raw_ids(state.selection_mode, &state.sub_selection.by_node().find(|(n, _)| *n == id).map(|(_, ids)| ids.iter().copied().collect::<Vec<_>>()).unwrap_or_default());
         // Editable Patch / Edit Patch / Patch Select: the patch levels.
         if crate::patch_edit::sync_patch_selection(state, id, &raw) {
