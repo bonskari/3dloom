@@ -93,6 +93,13 @@ fn patch_select_ignore_backfaces_and_select_by_vertex() {
     h.click(h.find(Role::CheckBox, "Ignore Backfaces").center());
     assert!(h.app.state.ignore_backfacing);
     let back = world(&h, id, Vec3::new(-7.0, -8.0, 0.0));
+    {
+        let cam = &h.app.state.viewports[h.app.state.active_viewport].camera;
+        let vd = (cam.target - cam.eye_position()).normalize_or_zero();
+        for (n, m) in h.app.world_meshes().iter() {
+            eprintln!("DBG node={n:?} faces={} vd={vd} normals={:?} hidden={:?}", m.face_count(), (0..m.face_count()).map(|f| m.face_normal(loom_mesh::FaceId(f as u32))).collect::<Vec<_>>(), (0..m.face_count()).map(|f| m.faces()[f].hidden).collect::<Vec<_>>());
+        }
+    }
     h.click(world(&h, id, Vec3::new(7.0, 8.0, 0.0)));
     assert_eq!(h.sub_count(), 1, "a patch facing the view");
     // Ctrl+click adds: the flipped patch faces away and is not added.
