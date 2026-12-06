@@ -92,7 +92,7 @@ fn spotlight_hotspot_and_falloff_circles_are_manipulators() {
     let i = h.app.state.active_viewport;
     let proj = crate::gizmo::Projection::new(h.app.camera_for(i).view_matrix(), h.app.camera_for(i).projection_matrix(h.app.viewport_rects[i].width() / h.app.viewport_rects[i].height()), h.app.viewport_rects[i]);
     let under: Vec<&str> = ms.iter().filter(|m| m.hits(&proj, press)).map(|m| m.name).collect();
-    eprintln!("manipulators under the falloff press: {under:?}");
+    assert_eq!(under, ["Hotspot", "Falloff"], "both circles are under the press");
     assert_eq!(crate::viewport_widget::manipulator_at(crate::viewport_widget::manipulators(&h.app), &proj, press).map(|m| m.name), Some("Falloff"));
     // Widen the falloff: drag its circle out along X.
     h.drag(h.screen_of(Vec3::new(r_fall, 0.0, 0.0)), h.screen_of(Vec3::new(r_fall + 40.0, 0.0, 0.0)));
