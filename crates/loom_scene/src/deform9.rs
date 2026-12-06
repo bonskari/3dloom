@@ -160,12 +160,42 @@ impl PathTable {
     }
 }
 
+/// The frame at the path's first vertex in the path's space: the deform
+/// axis along the path, the other two along the frame `path_deform` lays the
+/// object's cross-section on. PathDeform (WSM) reads the object in it, and
+/// Move to Path puts the object there.
+pub fn path_start_frame(shape: &loom_shape::Shape, axis: u32) -> Option<Mat4> {
+    let table = PathTable::new(shape)?;
+    let (pos, tan) = table.at(0.0);
+    let (up, side) = path_up_side(tan);
+    let axis = axis.min(2) as usize;
+    let mut cols = [Vec3::ZERO; 3];
+    cols[axis] = tan;
+    cols[(axis + 1) % 3] = side;
+    cols[(axis + 2) % 3] = up;
+    Some(Mat4::from_cols(cols[0].extend(0.0), cols[1].extend(0.0), cols[2].extend(0.0), pos.extend(1.0)))
+}
+
+/// The path frame's up (the path's local Z made square to the tangent)
+/// and side vectors.
+fn path_up_side(tan: Vec3) -> (Vec3, Vec3) {
+    let mut up = Vec3::Z - tan * Vec3::Z.dot(tan);
+    if up.length_squared() < 1e-8 {
+        up = Vec3::X - tan * Vec3::X.dot(tan);
+    }
+    let up = up.normalize();
+    (up, up.cross(tan))
+}
+
 pub fn path_deform(d: &PathDeformData, mut v: StackValue, ctx: &EvalCtx<'_>) -> Result<StackValue, String> {
     let Some(path) = d.path else { return Ok(v) };
     let shape = ctx.node_eval_shape(path).ok_or("PathDeform: pick a shape as the path (one that does not depend on this object)")?;
     let table = PathTable::new(&shape).ok_or("PathDeform: the path has no length")?;
-    // Path space → this object's space.
-    let to_object = if d.world { ctx.object_inverse * ctx.node_world_matrix(path).unwrap_or(Mat4::IDENTITY) } else { Mat4::IDENTITY };
+    // Path space → this object's space. The WSM reads the object where it is
+    // relative to the path's start (Move to Path takes that offset away).
+    let path_world = ctx.node_world_matrix(path).unwrap_or(Mat4::IDENTITY);
+    let to_object = if d.world { ctx.object_inverse * path_world } else { Mat4::IDENTITY };
+    let reader = if d.world { path_start_frame(&shape, d.axis.get()).map(|f| (path_world * f).inverse() * ctx.object_world) } else { None };
     let l = table.length();
     let axis = d.axis.get().min(2) as usize;
     let (ia, ib) = ((axis + 1) % 3, (axis + 2) % 3);
@@ -178,16 +208,12 @@ pub fn path_deform(d: &PathDeformData, mut v: StackValue, ctx: &EvalCtx<'_>) -> 
     let mut targets = Vec::with_capacity(n);
     for i in 0..n {
         let p = v.mesh.vertex_position(VertexId(i as u32)).unwrap_or_default();
+        let p = reader.map_or(p, |m| m.transform_point3(p));
         let along = p[axis] * stretch * sign;
         let u = start + along;
         let (pos, tan) = table.at(u);
         // Frame: the path's up (its local Z) made square to the tangent.
-        let mut up = Vec3::Z - tan * Vec3::Z.dot(tan);
-        if up.length_squared() < 1e-8 {
-            up = Vec3::X - tan * Vec3::X.dot(tan);
-        }
-        let up = up.normalize();
-        let side = up.cross(tan);
+        let (up, side) = path_up_side(tan);
         let angle = rotation + twist * (along / l);
         let r = Quat::from_axis_angle(tan, angle);
         let off = r * (side * p[ia] * sign + up * p[ib]);
@@ -485,6 +511,9 @@ pub fn patch_deform(d: &PatchDeformData, mut v: StackValue, ctx: &EvalCtx<'_>) -
     // Patch space → this object's space: the gizmo places it (object space),
     // the WSM uses the patch where it is.
     let to_object = if d.world { ctx.object_inverse * patch_world } else { d.gizmo.matrix() };
+    // The WSM reads the object where it is relative to the patch (Move To
+    // Patch takes that offset away).
+    let reader = d.world.then(|| patch_world.inverse() * ctx.object_world);
     let normal_m = Mat4::from_mat3(glam::Mat3::from_mat4(to_object).inverse().transpose());
     let (ia, ib, ih) = match d.plane.get().min(2) {
         0 => (0, 1, 2),
@@ -501,7 +530,7 @@ pub fn patch_deform(d: &PatchDeformData, mut v: StackValue, ctx: &EvalCtx<'_>) -
         .vertices()
         .iter()
         .map(|vert| {
-            let p = vert.position;
+            let p = reader.map_or(vert.position, |m| m.transform_point3(vert.position));
             let (a, b) = (p[ia] * sign, p[ib]);
             let (a, b) = (a * cr - b * sr, a * sr + b * cr);
             let u = u0 + a * su / grid.len_u;

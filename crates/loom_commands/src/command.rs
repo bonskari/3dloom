@@ -856,6 +856,7 @@ commands! {
     DeleteModifierSet => "Delete Modifier Set", Loom, "Configure Modifier Sets > Delete: drop the saved set `name` (no undo, as in the reference)." { name: String };
     ConfigureModifierSetsDialog => "Configure Modifier Sets Dialog", MainUI, "Open the Configure Modifier Sets dialog.";
     PickModifierNode => "Pick Modifier Node", Loom, "Linked XForm > Pick Control Object / Preserve > Pick Original: the node stack entry `index` follows or references." { index: u32, node: u64 };
+    ModifierMoveTo => "Modifier Move To", Loom, "PathDeform (WSM) > Move to Path / PatchDeform (WSM) > Move To Patch on stack entry `index`: the object moves to the start of the path (its deform axis along the path) or onto the patch (its position and orientation); Auto Key keys it.";
     UsePivotPointsToggle => "Use Pivot Points Toggle", Loom, "Modifier List > Use Pivot Points (several objects selected): on, a modifier added works about each object's pivot; off, one modifier works about the selection's centre across all of them.";
     ShowAllSetsInListToggle => "Show All Sets in List Toggle", Loom, "Configure Modifier Sets menu > Show All Sets in List: the Modifier List groups the modifiers under each modifier set's name.";
     ModifierSetButtonsToggle => "Modifier Set Buttons Toggle", Loom, "Show / hide the modifier button set.";
@@ -1258,6 +1259,8 @@ commands! {
     ConvertSelection => "Convert Selection", Loom, "Change the sub-object level converting the selection as a Ctrl-click (touching) or Shift-click (contained) on a level button does." { to: crate::state::SelectionMode, contained: bool };
     NamedSubSelectionCopy => "Named Sub Selection Copy", Loom, "Edit Geometry > Named Selections > Copy: remember the sub-object selection under a name." { name: String };
     NamedSubSelectionPaste => "Named Sub Selection Paste", Loom, "Edit Geometry > Named Selections > Paste: restore a remembered sub-object selection." { name: String };
+    NamedSubSelectionBufferCopy => "Copy Named Selection", Loom, "Named Selections > Copy: the selected object's named sub-object set `name` at the current level goes into the copy buffer." { name: String };
+    NamedSubSelectionBufferPaste => "Paste Named Selection", Loom, "Named Selections > Paste: each selected object gets the buffered named sub-object set (at the level it was copied at; ids the object does not have are dropped), which is then selected.";
 
     // --- Editable Poly: Soft Selection rollout ---
     UseSoftSelection => "Use Soft Selection", EditablePoly, "Toggle Soft Selection for the selected Editable Poly.";

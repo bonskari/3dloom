@@ -155,6 +155,9 @@ fn patch_deform_wsm_uses_the_patch_where_it_is() {
     let plane = sel(&s);
     execute(&mut s, Command::AddModifier { name: "PatchDeform (WSM)".into() }).unwrap();
     execute(&mut s, Command::PickModifierNode { index: 0, node: patch.0 }).unwrap();
+    // The WSM reads the object where it is relative to the patch; Move To Patch
+    // puts it on the patch (agent/parity46: the offset was ignored before).
+    execute(&mut s, Command::ModifierMoveTo { index: 0 }).unwrap();
     let m = s.scene.eval_mesh(plane).value.mesh.clone();
     let world = s.scene.object_matrix(plane);
     let z: Vec<f32> = m.vertices().iter().map(|v| world.transform_point3(v.position).z).collect();

@@ -77,6 +77,16 @@ pub const MESH_LEVELS: [(&str, SelectionMode); 5] =
 pub const PATCH_LEVELS: [(&str, SelectionMode); 5] =
     [("Vertex", SelectionMode::Vertex), ("Handle", SelectionMode::Vertex), ("Edge", SelectionMode::Edge), ("Patch", SelectionMode::Face), ("Element", SelectionMode::Element)];
 
+/// A named sub-object selection in the copy buffer: its name, the level it
+/// was copied at (`handles`: a patch's Handle level) and its ids.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedSubBuffer {
+    pub name: String,
+    pub mode: SelectionMode,
+    pub handles: bool,
+    pub ids: Vec<SubObjectId>,
+}
+
 /// Editable Mesh / Editable Patch rollout settings, and which of two levels
 /// sharing a selection mode is active.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2353,6 +2363,9 @@ pub struct AppState {
     pub preview_selection: PreviewSelect,
     /// Edit Geometry > Named Selections (sub-object).
     pub named_sub_selections: BTreeMap<String, Vec<(NodeId, SubObjectId)>>,
+    /// Named Selections > Copy: one object's named sub-object set, for
+    /// Paste onto another object at the same level.
+    pub named_sub_buffer: Option<NamedSubBuffer>,
     /// Soft Selection > Paint Soft Selection brush mode.
     pub soft_paint: Option<SoftPaint>,
     /// Soft Selection > Shaded Face Toggle.
@@ -2840,6 +2853,7 @@ impl AppState {
             loop_mode: false,
             preview_selection: PreviewSelect::Off,
             named_sub_selections: BTreeMap::new(),
+            named_sub_buffer: None,
             soft_paint: None,
             soft_shaded_faces: false,
             poly_settings: PolySettings::default(),

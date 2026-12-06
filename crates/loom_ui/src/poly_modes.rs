@@ -505,6 +505,22 @@ pub fn draw(painter: &egui::Painter, app: &LoomApp, projection: &Projection, hov
             }
             continue;
         }
+        if let loom_scene::Modifier::PatchDeform(d) = &slot.modifier {
+            // PatchDeform: the gizmo is a copy of the picked patch, its edges
+            // drawn as curves where the gizmo places it (the WSM uses the patch itself).
+            let Some(pm) = d.patch.filter(|_| !d.world).and_then(|p| app.state.scene.eval_mesh(p).value.patch.clone()) else { continue };
+            let world = app.state.scene.object_matrix(*id) * d.gizmo.matrix();
+            let stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(255, 160, 40));
+            for e in 0..pm.edges.len() {
+                let pts: Vec<Option<egui::Pos2>> = pm.edge_points(e, 8).into_iter().map(|q| projection.screen(world.transform_point3(q))).collect();
+                for w in pts.windows(2) {
+                    if let (Some(p), Some(q)) = (w[0], w[1]) {
+                        painter.line_segment([p, q], stroke);
+                    }
+                }
+            }
+            continue;
+        }
         let Some(g) = slot.modifier.gizmo() else { continue };
         let input = match a.checked_sub(1) {
             Some(prev) => app.state.scene.evaluated(*id, Some(prev)).value.mesh.clone(),

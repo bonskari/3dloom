@@ -273,6 +273,15 @@ fn lattice_ids(pm: &PatchMesh, level: u32, raw: &[u32]) -> Vec<u32> {
     }
 }
 
+/// The selected sub-objects of patch node `id` as lattice indices at the
+/// current patch level (the selection information line numbers them).
+pub fn selected_lattice_ids(state: &AppState, id: NodeId) -> Vec<u32> {
+    let Some(obj) = state.scene.node(id).and_then(|n| n.edit_patch()) else { return Vec::new() };
+    let ids: Vec<SubObjectId> = state.sub_selection.iter().filter(|(n, _)| *n == id).map(|(_, s)| s).collect();
+    let raw = crate::poly::raw_ids(state.selection_mode, &ids);
+    lattice_ids(&obj.patch, patch_level(state), &raw)
+}
+
 /// The picked cage ids of a lattice selection (the reverse of `lattice_ids`).
 fn cage_ids(pm: &PatchMesh, level: u32, ids: &[u32]) -> Vec<SubObjectId> {
     let nv = pm.verts.len() as u32;

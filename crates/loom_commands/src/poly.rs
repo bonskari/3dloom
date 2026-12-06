@@ -331,6 +331,51 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             }
             Ok(selection_json(state))
         }
+        C::NamedSubSelectionBufferCopy { name } => {
+            let mode = state.selection_mode;
+            if mode == SelectionMode::Object {
+                return Err("Copy: go to a sub-object level".into());
+            }
+            let items = state.named_sub_selections.get(&name).ok_or_else(|| format!("no named selection {name:?}"))?;
+            // One object's set: the first selected object that has it at this level.
+            let node = items.iter().find(|(n, id)| state.selection.contains(n) && same_level(mode, *id)).map(|(n, _)| *n).ok_or_else(|| format!("no selected object has {name:?} at this level"))?;
+            let ids: Vec<SubObjectId> = items.iter().filter(|(n, id)| *n == node && same_level(mode, *id)).map(|(_, id)| *id).collect();
+            let count = ids.len();
+            state.named_sub_buffer = Some(crate::state::NamedSubBuffer { name: name.clone(), mode, handles: state.mesh_patch.handle_level, ids });
+            Ok(json!({ "copied": name, "count": count }))
+        }
+        C::NamedSubSelectionBufferPaste => {
+            let buf = state.named_sub_buffer.clone().ok_or("Paste: the copy buffer is empty")?;
+            if state.selection_mode != buf.mode || state.mesh_patch.handle_level != buf.handles {
+                return Err(format!("Paste: go to the level {:?} was copied at", buf.name));
+            }
+            let mode = buf.mode;
+            let nodes: Vec<NodeId> = state.selection.iter().copied().collect();
+            state.sub_selection.clear();
+            for n in nodes {
+                let Some(node) = state.scene.node(n) else { continue };
+                let mesh = node.cage_mesh();
+                // Ids are kept by number: those the object does not have are dropped.
+                let valid: Vec<SubObjectId> = buf
+                    .ids
+                    .iter()
+                    .copied()
+                    .filter(|id| match *id {
+                        SubObjectId::Vertex(v) => (v.0 as usize) < mesh.vertex_count(),
+                        SubObjectId::Edge(e) => mesh.canonical_edge_id(e) == Some(e),
+                        SubObjectId::Face(f) => (f.0 as usize) < mesh.face_count(),
+                    })
+                    .filter(|id| !crate::execute::is_hidden(&mesh, *id))
+                    .collect();
+                let entry = state.named_sub_selections.entry(buf.name.clone()).or_default();
+                entry.retain(|(m, id)| !(*m == n && same_level(mode, *id)));
+                entry.extend(valid.iter().map(|id| (n, *id)));
+                for id in valid {
+                    state.sub_selection.insert(n, id);
+                }
+            }
+            Ok(selection_json(state))
+        }
         other => crate::poly_edit::execute(state, other),
     }
 }

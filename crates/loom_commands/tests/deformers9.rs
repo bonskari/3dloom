@@ -116,7 +116,9 @@ fn pathdeform_wraps_on_closed_paths() {
     add(&mut t, "PathDeform (WSM)");
     let top = t.scene.node(b2).unwrap().modifiers.len() as u32 - 1;
     execute(&mut t, Command::PickModifierNode { index: top, node: c2.0 }).unwrap();
-    t.scene.node(b2).unwrap();
+    // It reads the box where it is relative to the path's start; Move to Path
+    // puts it there (agent/parity46: the offset was ignored before).
+    execute(&mut t, Command::ModifierMoveTo { index: top }).unwrap();
     let world = t.scene.object_matrix(b2);
     let wc = world.transform_point3(centroid(&verts(&t, b2)));
     assert!((wc - Vec3::new(250.0, 0.0, 0.0)).length() < 6.0, "on the path in world space: {wc}");

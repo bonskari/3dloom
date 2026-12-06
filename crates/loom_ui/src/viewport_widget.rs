@@ -2406,16 +2406,9 @@ pub(crate) fn surface_hit_node(app: &LoomApp, p: egui::Pos2, rect: egui::Rect, v
 /// Click picks: with By Vertex on at an edge / polygon level, a click on a
 /// vertex selects every edge / polygon that uses it.
 fn picks_at(app: &LoomApp, p: egui::Pos2, rect: egui::Rect, view: Mat4, proj: Mat4, view_proj: Mat4) -> Vec<Pick> {
-    let mode = app.state.selection_mode;
-    if app.state.select_by_vertex && mode != SelectionMode::Object && mode != SelectionMode::Vertex {
+    if by_vertex_on(app) {
         if let Some(Pick::SubObject { mesh, id: SubObjectId::Vertex(v) }) = pick_vertex(app, p, rect, view_proj) {
-            let m = &app.world_meshes()[mesh].1;
-            let level = match mode {
-                SelectionMode::Edge | SelectionMode::Border => loom_mesh::select_ops::SubLevel::Edge,
-                _ => loom_mesh::select_ops::SubLevel::Face,
-            };
-            let ids = loom_mesh::select_ops::convert_selection(m, loom_mesh::select_ops::SubLevel::Vertex, &[v.0], level, false);
-            return ids.into_iter().map(|raw| Pick::SubObject { mesh, id: match mode { SelectionMode::Edge | SelectionMode::Border => SubObjectId::Edge(HalfEdgeId(raw)), _ => SubObjectId::Face(FaceId(raw)) } }).collect();
+            return by_vertex_picks(app, mesh, &[v]);
         }
         return Vec::new();
     }
@@ -2424,6 +2417,39 @@ fn picks_at(app: &LoomApp, p: egui::Pos2, rect: egui::Rect, view: Mat4, proj: Ma
         return target_line_picks(app, p, rect, view, proj);
     }
     pick.into_iter().collect()
+}
+
+/// By Vertex applies: at an edge / face level, or at a patch's Handle level.
+fn by_vertex_on(app: &LoomApp) -> bool {
+    let mode = app.state.selection_mode;
+    app.state.select_by_vertex && mode != SelectionMode::Object && (mode != SelectionMode::Vertex || (app.state.mesh_patch.handle_level && app.state.selection.iter().any(|id| app.state.scene.node(*id).is_some_and(|n| n.edit_patch().is_some()))))
+}
+
+/// By Vertex: the sub-objects of the current level that use the vertices
+/// `verts` of `world_meshes()[mesh]`; on a patch only lattice vertices
+/// count, and the Handle level takes the vertices' handles.
+fn by_vertex_picks(app: &LoomApp, mesh: usize, verts: &[VertexId]) -> Vec<Pick> {
+    let mode = app.state.selection_mode;
+    let (node, m) = &app.world_meshes()[mesh];
+    let mut verts: Vec<VertexId> = verts.to_vec();
+    if let Some(pm) = app.state.scene.node(*node).and_then(|n| n.edit_patch()).map(|o| &o.patch) {
+        let nv = pm.verts.len() as u32;
+        verts.retain(|v| v.0 < nv);
+        if mode == SelectionMode::Vertex {
+            let mut handles: Vec<u32> = pm.edges.iter().flat_map(|e| (0..2).filter(|s| verts.contains(&VertexId(e.v[*s]))).map(|s| nv + e.vec[s]).collect::<Vec<_>>()).collect();
+            handles.sort_unstable();
+            handles.dedup();
+            return handles.into_iter().map(|h| Pick::SubObject { mesh, id: SubObjectId::Vertex(VertexId(h)) }).collect();
+        }
+    }
+    if mode == SelectionMode::Vertex {
+        return Vec::new();
+    }
+    let edge = matches!(mode, SelectionMode::Edge | SelectionMode::Border);
+    let level = if edge { loom_mesh::select_ops::SubLevel::Edge } else { loom_mesh::select_ops::SubLevel::Face };
+    let raw: Vec<u32> = verts.iter().map(|v| v.0).collect();
+    let ids = loom_mesh::select_ops::convert_selection(m, loom_mesh::select_ops::SubLevel::Vertex, &raw, level, false);
+    ids.into_iter().map(|raw| Pick::SubObject { mesh, id: if edge { SubObjectId::Edge(HalfEdgeId(raw)) } else { SubObjectId::Face(FaceId(raw)) } }).collect()
 }
 
 /// Clicking the line from a target camera or light to its target picks both.
@@ -2813,7 +2839,17 @@ fn region_select_mode(app: &LoomApp, region: &crate::region::Region, viewport_re
     if app.state.spline_selected() && matches!(app.state.selection_mode, SelectionMode::Edge | SelectionMode::Border | SelectionMode::Face | SelectionMode::Element) {
         return crate::spline_modes::region_subs(app, region, viewport_rect, view_proj, window);
     }
+    // By Vertex on a patch: a region takes what uses the vertices inside it.
+    let patch_by_vertex = by_vertex_on(app);
     for (mesh_i, (node_id, mesh)) in app.world_meshes().iter().enumerate() {
+        if patch_by_vertex && app.state.selection.contains(node_id) && app.state.scene.node(*node_id).is_some_and(|n| n.edit_patch().is_some()) {
+            let inside: Vec<VertexId> = (0..mesh.vertex_count() as u32)
+                .map(VertexId)
+                .filter(|v| sub_pickable(app, mesh, SubObjectId::Vertex(*v), view_dir) && region.selects(&candidate_points(mesh, SubObjectId::Vertex(*v), view_proj, viewport_rect), window))
+                .collect();
+            items.extend(by_vertex_picks(app, mesh_i, &inside));
+            continue;
+        }
         match app.state.selection_mode {
             SelectionMode::Object => {
                 let selectable = app.state.scene.node(*node_id).is_some_and(|n| !n.frozen && app.state.selection_filter.accepts(n));

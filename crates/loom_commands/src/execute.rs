@@ -1709,6 +1709,43 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             r?;
             Ok(json!({}))
         }
+        C::ModifierMoveTo { index } => {
+            // PathDeform (WSM) > Move to Path / PatchDeform (WSM) > Move To Patch.
+            let id = *state.selection.iter().next().ok_or("select an object first")?;
+            if state.selection.len() != 1 {
+                return Err("Move To: select one object".into());
+            }
+            let node = state.scene.node(id).ok_or_else(|| missing(id))?;
+            let slot = node.modifiers.get(index as usize).ok_or_else(|| format!("no stack entry {index}"))?;
+            let target = match &slot.modifier {
+                Modifier::PathDeform(d) if d.world => {
+                    let path = d.path.ok_or("Move to Path: pick a path first")?;
+                    let shape = state.scene.eval_mesh(path).value.shape.clone().ok_or("Move to Path: the path is not a shape")?;
+                    let f = loom_scene::deform9::path_start_frame(&shape, d.axis.get()).ok_or("Move to Path: the path has no length")?;
+                    state.scene.object_matrix(path) * f
+                }
+                Modifier::PatchDeform(d) if d.world => state.scene.object_matrix(d.patch.ok_or("Move To Patch: pick a patch first")?),
+                _ => return Err("Move To: the entry is not a PathDeform (WSM) or PatchDeform (WSM)".into()),
+            };
+            let (_, tq, tp) = target.to_scale_rotation_translation();
+            let label = if matches!(slot.modifier, Modifier::PathDeform(_)) { "Move to Path" } else { "Move To Patch" };
+            if state.selection_mode != SelectionMode::Object {
+                execute(state, Command::SelectionMode { mode: SelectionMode::Object })?;
+            }
+            // The object keeps its own scale; its position and orientation become the target's.
+            transform_selection_each(state, label, &|st, n| match n {
+                Some(i) if i == id => {
+                    let o = st.scene.object_matrix(i);
+                    let (os, oq, _) = o.to_scale_rotation_translation();
+                    let after = Mat4::from_scale_rotation_translation(os, tq, tp);
+                    let dq = tq * oq.inverse();
+                    let (axis, angle) = dq.to_axis_angle();
+                    (after * o.inverse(), euler_hint(st, Some(i), axis * angle.to_degrees()))
+                }
+                _ => (Mat4::IDENTITY, Vec3::ZERO),
+            })?;
+            Ok(json!({ "moved": id.0 }))
+        }
         C::NormalAlignFaces { source_point, source_normal, target_point, target_normal, offset, angle_deg, flip } => {
             let sp = Vec3::from(source_point);
             let sn = Vec3::from(source_normal).normalize_or_zero();
@@ -2221,7 +2258,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         | C::SelectEdgeRingUpSubtract | C::SelectEdgeRingDownSubtract | C::SelectEdgeLoopUp | C::SelectEdgeLoopDown
         | C::SelectEdgeLoopUpAdd | C::SelectEdgeLoopDownAdd | C::SelectEdgeLoopUpSubtract | C::SelectEdgeLoopDownSubtract
         | C::SelectByVertex | C::IgnoreBackfacingInSelections | C::PreviewSelectMode | C::Hide
-        | C::AffectBackfacing | C::ConvertSelection { .. } | C::NamedSubSelectionCopy { .. } | C::NamedSubSelectionPaste { .. }
+        | C::AffectBackfacing | C::ConvertSelection { .. } | C::NamedSubSelectionCopy { .. } | C::NamedSubSelectionPaste { .. } | C::NamedSubSelectionBufferCopy { .. } | C::NamedSubSelectionBufferPaste
         | C::UseSoftSelection | C::LockSoftSelection | C::EditSoftSelectionMode | C::PaintSoftSelection | C::ShadedFaceToggle
         | C::SoftSelectionSettings { .. } | C::PaintSoftSelectionBlur | C::SoftSelectionRevert | C::PaintSoftSelectionStroke { .. }
         | C::Connect | C::Remove | C::Break | C::SplitEdges | C::TargetWeldMode | C::WeldSettings | C::ChamferMode | C::ChamferSettings

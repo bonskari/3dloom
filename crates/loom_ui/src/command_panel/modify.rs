@@ -823,6 +823,17 @@ fn modifier_rollouts(ui: &mut egui::Ui, app: &mut LoomApp, id: loom_scene::NodeI
             if ui.selectable_label(picking, format!("Pick {what}")).clicked() {
                 app.state.pick_mode = if picking { None } else { Some(loom_commands::PickMode::ModifierNode) };
             }
+            // The world-space versions move the object to the path / patch.
+            let move_to = match &modifier {
+                Modifier::PathDeform(d) if d.world => Some("Move to Path"),
+                Modifier::PatchDeform(d) if d.world => Some("Move To Patch"),
+                _ => None,
+            };
+            if let Some(label) = move_to {
+                if ui.button(label).clicked() {
+                    run_or_report(app, Command::ModifierMoveTo { index: index as u32 });
+                }
+            }
         });
     }
     let unpicked = match &modifier {
@@ -1452,13 +1463,13 @@ fn patch_select_parameters(ui: &mut egui::Ui, app: &mut LoomApp, level: u32) {
             });
         });
         ui.ctx().data_mut(|d| d.insert_temp(id_key, mat));
+        super::modify_patch::by_vertex_and_backfacing(ui, app, level, "Select By Vertex", "Ignore Backfaces", level > 1);
+        super::modify_patch::named_selections(ui, app, level);
         if ui.add_enabled(level == 3, egui::Button::new("Select Open Edges")).clicked() {
             run_or_report(app, Command::PatchSelectOpenEdges);
         }
         // Selection information: the count, or the one sub-object's number.
         if level > 0 {
-            let what = ["Vertices", "Handles", "Edges", "Patches", "Patches"][level as usize - 1];
-            let one = ["Vertex", "Handle", "Edge", "Patch", "Patch"][level as usize - 1];
             let stored: Vec<u32> = app
                 .state
                 .selection
@@ -1470,11 +1481,7 @@ fn patch_select_parameters(ui: &mut egui::Ui, app: &mut LoomApp, level: u32) {
                 })
                 .flatten()
                 .collect();
-            let text = match stored.as_slice() {
-                [only] => format!("{one} {} Selected", only + 1),
-                _ => format!("{} {what} Selected", stored.len()),
-            };
-            ui.label(text);
+            super::modify_patch::selection_info(ui, app, level, Some(stored));
         }
     });
 }

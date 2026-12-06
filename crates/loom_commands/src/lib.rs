@@ -18,7 +18,7 @@ pub mod poly;
 mod poly_edit;
 mod poly_props;
 pub mod mesh_edit;
-pub(crate) mod patch_edit;
+pub mod patch_edit;
 mod groups;
 pub mod stack;
 pub mod xview;

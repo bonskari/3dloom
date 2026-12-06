@@ -30,11 +30,85 @@ fn selection(ui: &mut egui::Ui, app: &mut LoomApp) {
                 }
             }
         });
-        if level > 0 {
-            let what = ["Vertices", "Handles", "Edges", "Patches", "Patches"][level as usize - 1];
-            ui.label(format!("{} {what} Selected", app.state.sub_selection.len()));
+        named_selections(ui, app, level);
+        by_vertex_and_backfacing(ui, app, level, "By Vertex", "Ignore Backfacing", matches!(level, 2..=4));
+        // Shrink / Grow (not at the Handle level), Ring / Loop (Edge level).
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(level > 0 && level != 2, |ui| {
+                action(ui, app, "Shrink", "Deselect the outermost sub-objects", Command::ShrinkSelection);
+                action(ui, app, "Grow", "Expand the selection outward", Command::GrowSelection);
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(level == 3, |ui| {
+                action(ui, app, "Ring", "Add the edges parallel to the selected edges", Command::SelectEdgeRing);
+                action(ui, app, "Loop", "Add the edges in line with the selected edges", Command::SelectEdgeLoop);
+            });
+        });
+        ui.add_enabled_ui(level == 3, |ui| action(ui, app, "Select Open Edges", "Select the edges used by one patch only", Command::PatchSelectOpenEdges));
+        selection_info(ui, app, level, None);
+    });
+}
+
+/// Named Selections: Copy puts one of the object's named sub-object sets
+/// (chosen from a list, as the Copy Named Selection dialog) in the copy
+/// buffer; Paste gives it to the selected objects at the same level.
+pub fn named_selections(ui: &mut egui::Ui, app: &mut LoomApp, level: u32) {
+    ui.label("Named Selections");
+    ui.horizontal(|ui| {
+        let names = loom_commands::poly::named_sub_sets(&app.state);
+        ui.add_enabled_ui(level > 0 && !names.is_empty(), |ui| {
+            ui.menu_button("Copy", |ui| {
+                ui.label("Copy Named Selection");
+                for n in names {
+                    if ui.button(&n).clicked() {
+                        if let Err(e) = app.dispatch(Command::NamedSubSelectionBufferCopy { name: n }) {
+                            app.state.status_prompt = e;
+                        }
+                        ui.close_menu();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Copy a named sub-object selection to the copy buffer");
+        });
+        let can_paste = level > 0 && app.state.named_sub_buffer.is_some();
+        if ui.add_enabled(can_paste, egui::Button::new("Paste")).on_hover_text("Paste the named sub-object selection from the copy buffer").clicked() {
+            if let Err(e) = app.dispatch(Command::NamedSubSelectionBufferPaste) {
+                app.state.status_prompt = e;
+            }
         }
     });
+}
+
+/// The By Vertex and Ignore Backfacing checkboxes (the selection toggles
+/// the viewport picks with), By Vertex available when `by_vertex_on`.
+pub fn by_vertex_and_backfacing(ui: &mut egui::Ui, app: &mut LoomApp, level: u32, by_vertex: &str, backfacing: &str, by_vertex_on: bool) {
+    let mut bv = app.state.select_by_vertex;
+    if ui.add_enabled(level > 0 && by_vertex_on, egui::Checkbox::new(&mut bv, by_vertex)).changed() {
+        let _ = app.dispatch(Command::SelectByVertex);
+    }
+    let mut ib = app.state.ignore_backfacing;
+    if ui.checkbox(&mut ib, backfacing).changed() {
+        let _ = app.dispatch(Command::IgnoreBackfacingInSelections);
+    }
+}
+
+/// Selection information: the number selected, or the one sub-object's
+/// number and type (`stored`: Patch Select's stored ids instead of the
+/// sub-object selection).
+pub fn selection_info(ui: &mut egui::Ui, app: &LoomApp, level: u32, stored: Option<Vec<u32>>) {
+    if level == 0 {
+        return;
+    }
+    let what = ["Vertices", "Handles", "Edges", "Patches", "Patches"][level as usize - 1];
+    let one = ["Vertex", "Handle", "Edge", "Patch", "Patch"][level as usize - 1];
+    let ids: Vec<u32> = stored.unwrap_or_else(|| app.state.selection.iter().flat_map(|id| loom_commands::patch_edit::selected_lattice_ids(&app.state, *id)).collect());
+    let text = match ids.as_slice() {
+        [only] => format!("{one} {} Selected", only + 1),
+        _ => format!("{} {what} Selected", ids.len()),
+    };
+    ui.label(text);
 }
 
 fn geometry(ui: &mut egui::Ui, app: &mut LoomApp) {
