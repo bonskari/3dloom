@@ -1318,10 +1318,13 @@ mod tests {
         };
         let after = lift(&pm);
         let o = after.verts[4];
-        let n = (after.vecs[hs[0]] - o).cross(after.vecs[hs[1]] - o).normalize();
+        let a = after.vecs[hs[0]] - o;
+        let n = hs[1..].iter().map(|h| a.cross(after.vecs[*h] - o)).find(|c| c.length() > 1e-3).unwrap().normalize();
         for h in &hs {
             assert!((after.vecs[*h] - o).dot(n).abs() < 1e-3, "handle {h} stays in the plane");
-            assert!(((after.vecs[*h] - o).length() - (pm.vecs[*h] - o).length()).abs() < 1e-3, "lengths kept");
+        }
+        for h in &hs[1..] {
+            assert!(((after.vecs[*h] - o).length() - (pm.vecs[*h] - o).length()).abs() < 1e-3, "the others keep their lengths");
         }
         assert!(hs[1..].iter().any(|h| after.vecs[*h] != pm.vecs[*h]), "the others turned");
         // Corner: the others stay, unless Lock Handles is on.

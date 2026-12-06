@@ -3202,6 +3202,9 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
                     return crate::poly_edit::execute(state, C::AttachNode { id: id.0 });
                 }
                 Some(PickMode::SplineRefine | PickMode::SplineInsert) => return Err("Refine / Insert pick a segment, not an object".into()),
+                Some(PickMode::PatchWeldTarget | PickMode::PatchBind | PickMode::PatchCreate | PickMode::PatchTangentCopy | PickMode::PatchTangentPaste | PickMode::PatchFlipNormal) => {
+                    return Err("this Editable Patch mode picks a vertex, handle, edge or patch, not an object".into())
+                }
                 Some(PickMode::SplineFillet | PickMode::SplineChamfer) => return Err("Fillet / Chamfer drag on a selected vertex, not an object".into()),
                 Some(PickMode::UnwrapSplineMap) => {
                     let mapping = state.uv_editor.spline_map_mapping;
