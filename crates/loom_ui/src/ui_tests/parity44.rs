@@ -459,3 +459,27 @@ fn cone_angle_manipulator_opens_by_its_base_circle() {
     let ang = obj_param(&h, id, "Angle");
     assert!((ang - want).abs() < 1.0, "angle {ang} vs {want}");
 }
+
+/// A Planar UVW Map gizmo seen edge-on (Front, the gizmo flat in XY):
+/// its Width handle still follows the pointer.
+#[test]
+fn uvw_map_width_handle_drags_with_the_gizmo_edge_on() {
+    let mut h = Harness::new();
+    h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1000.0));
+    let front = h.app.state.viewports.iter().position(|v| v.kind == loom_commands::ViewKind::Front).unwrap();
+    h.app.state.active_viewport = front;
+    h.cmd(Command::MaximizeViewportToggle);
+    h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Plane, position: [0.0; 3], size: [100.0, 100.0, 0.0] });
+    let id = selected(&h)[0];
+    h.cmd(Command::AddModifier { name: "UVW Map".into() });
+    h.app.panel_tab = crate::Tab::Modify;
+    h.cmd(Command::SelectAndManipulate);
+    h.cmd(Command::ZoomExtents);
+    h.frames(30);
+    let width = |h: &Harness| h.app.state.scene.node(id).unwrap().modifiers[0].modifier.parameters().into_iter().find(|(n, _)| *n == "Width").unwrap().1.as_f64() as f32;
+    let w0 = width(&h);
+    let m = crate::viewport_widget::manipulators(&h.app).into_iter().find(|m| m.name == "Width").expect("the Width handle");
+    h.drag(h.screen_of(m.handle), h.screen_of(m.handle + m.dir * 10.0));
+    let w1 = width(&h);
+    assert!((w1 - (w0 + 20.0)).abs() < 1.0, "{w0} -> {w1}");
+}

@@ -628,6 +628,8 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                             // Change by the pointer movement along the handle direction, in world units.
                             // A ring of its own plane changes by the pointer's distance from its centre in that plane.
                             let plane = md.plane_up.map_or(projection.toward_viewer(), |up| md.dir.cross(up));
+                            // A UVW Map gizmo seen edge-on: its handles slide in the view plane.
+                            let plane = if matches!(md.target, ManipTarget::ModifierParam { .. }) && plane.normalize_or_zero().dot(projection.toward_viewer()).abs() < 0.1 { projection.toward_viewer() } else { plane };
                             if let (Some(a), Some(b)) = (projection.hit_plane(md.last, md.origin, plane), projection.hit_plane(p, md.origin, plane)) {
                                 let delta = match (md.target, md.plane_up) {
                                     // The swivel handle turns round its axis: the change is the angle in degrees.
