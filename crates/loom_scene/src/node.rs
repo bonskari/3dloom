@@ -245,6 +245,13 @@ pub struct PatchObject {
     /// Surface > Show Interior Edges.
     #[serde(default)]
     pub show_interior: bool,
+    /// Surface > Render Steps: the steps a render tessellates with.
+    #[serde(default = "five_steps")]
+    pub render_steps: Param<u32>,
+    /// Surface > Use True Patch Normals: shading normals from the patch
+    /// surface itself, not from the smoothing groups.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub true_normals: bool,
     /// The sub-object selection passed up the stack at a sub-object level:
     /// (level 1 Vertex, 2 Handle, 3 Edge, 4 Patch, 5 Element; lattice
     /// vertex, handle, edge or patch indices).
@@ -252,20 +259,32 @@ pub struct PatchObject {
     pub passes_up: Option<(u32, Vec<u32>)>,
 }
 
+fn five_steps() -> Param<u32> {
+    Param::new(5)
+}
+
 impl PatchObject {
     pub fn from_patch(patch: loom_mesh::patch::PatchMesh) -> Self {
-        Self { patch, steps: Param::new(5), show_interior: false, passes_up: None }
+        Self { patch, steps: Param::new(5), show_interior: false, render_steps: five_steps(), true_normals: false, passes_up: None }
     }
 
     /// The same settings with a new lattice (every patch edit goes through
     /// here); the selection passed up is set again by the next sync.
     pub fn with_patch(&self, patch: loom_mesh::patch::PatchMesh) -> Self {
-        Self { patch, steps: self.steps.clone(), show_interior: self.show_interior, passes_up: None }
+        Self { patch, steps: self.steps.clone(), show_interior: self.show_interior, render_steps: self.render_steps.clone(), true_normals: self.true_normals, passes_up: None }
     }
 
-    /// The tessellated surface the viewports show.
+    /// (Steps, Show Interior Edges, Use True Patch Normals) to tessellate
+    /// with: View Steps in the viewports, Render Steps in a render.
+    pub fn tessellation(&self) -> (u32, bool, bool) {
+        let steps = if crate::anim::rendering() { self.render_steps.get() } else { self.steps.get() };
+        (steps, self.show_interior, self.true_normals)
+    }
+
+    /// The tessellated surface the viewports (or a render) show.
     pub fn surface(&self) -> Mesh {
-        self.patch.tessellate(self.steps.get(), self.show_interior)
+        let (steps, interior, normals) = self.tessellation();
+        self.patch.tessellate_normals(steps, interior, normals)
     }
 }
 
@@ -1402,11 +1421,12 @@ impl ObjectKind {
         }
     }
 
-    /// The tessellation of a patch object: (View Steps, Show Interior Edges).
-    pub fn patch_steps(&self) -> Option<(u32, bool)> {
+    /// The tessellation of a patch object: (View or Render Steps, Show
+    /// Interior Edges, Use True Patch Normals).
+    pub fn patch_steps(&self) -> Option<(u32, bool, bool)> {
         match self {
-            Self::EditablePatch(p) => Some((p.steps.get(), p.show_interior)),
-            Self::QuadPatch { .. } | Self::TriPatch { .. } => Some((Self::PATCH_GRID_STEPS, false)),
+            Self::EditablePatch(p) => Some(p.tessellation()),
+            Self::QuadPatch { .. } | Self::TriPatch { .. } => Some((Self::PATCH_GRID_STEPS, false, false)),
             _ => None,
         }
     }
@@ -1701,7 +1721,7 @@ impl ObjectKind {
         match self {
             Self::EditablePoly(p) => vec![("Iterations", i(&p.subdiv.iterations)), ("Smoothness", f(&p.subdiv.smoothness))],
             Self::EditableMesh(_) => Vec::new(),
-            Self::EditablePatch(p) => vec![("View Steps", i(&p.steps)), ("Show Interior Edges", Bool(p.show_interior))],
+            Self::EditablePatch(p) => vec![("View Steps", i(&p.steps)), ("Render Steps", i(&p.render_steps)), ("Show Interior Edges", Bool(p.show_interior)), ("Use True Patch Normals", Bool(p.true_normals))],
             Self::QuadPatch { length, width, length_segs, width_segs } => vec![("Length", f(length)), ("Width", f(width)), ("Length Segs", i(length_segs)), ("Width Segs", i(width_segs))],
             Self::TriPatch { length, width } => vec![("Length", f(length)), ("Width", f(width))],
             Self::Box { length, width, height, length_segs, width_segs, height_segs, gen_mapping } => vec![
@@ -1867,6 +1887,8 @@ impl ObjectKind {
             return match name {
                 "View Steps" => { p.steps.set((value.round().max(0.0) as u32).min(100)); Ok(()) }
                 "Show Interior Edges" => { p.show_interior = value != 0.0; Ok(()) }
+                "Render Steps" => { p.render_steps.set((value.round().max(0.0) as u32).min(100)); Ok(()) }
+                "Use True Patch Normals" => { p.true_normals = value != 0.0; Ok(()) }
                 _ => Err(format!("Editable Patch has no parameter {name:?}")),
             };
         }

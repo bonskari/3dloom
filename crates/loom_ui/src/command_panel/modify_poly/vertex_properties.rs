@@ -22,12 +22,18 @@ impl Default for St {
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
+    show_titled(ui, app, "Vertex Properties", "Select Vertices By");
+}
+
+/// The rollout under `title` (Editable Patch's Vertex level calls it
+/// Surface Properties, its selection group `select_title`).
+pub fn show_titled(ui: &mut egui::Ui, app: &mut LoomApp, title: &str, select_title: &str) {
     if app.state.selection_mode != SelectionMode::Vertex {
         return;
     }
     let id = egui::Id::new("vertex_properties");
     let mut st: St = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
-    rollout(ui, "Vertex Properties", true, |ui| {
+    rollout(ui, title, true, |ui| {
         let has = !app.state.sub_selection.is_empty();
         ui.label(egui::RichText::new("Edit Vertex Colors").strong());
         egui::Grid::new(id.with("colors")).num_columns(2).show(ui, |ui| {
@@ -68,7 +74,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
                 ui.ctx().data_mut(|d| d.remove::<u8>(id.with("pick")));
             }
         }
-        ui.label(egui::RichText::new("Select Vertices By").strong());
+        ui.label(egui::RichText::new(select_title).strong());
         ui.horizontal(|ui| {
             ui.radio_value(&mut st.by_illum, false, "Color");
             ui.radio_value(&mut st.by_illum, true, "Illumination");

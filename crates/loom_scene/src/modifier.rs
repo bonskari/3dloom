@@ -66,7 +66,7 @@ pub struct StackValue {
     pub patch: Option<loom_mesh::patch::PatchMesh>,
     /// The patch's tessellation (View Steps, Show Interior Edges), for a
     /// modifier that moves the lattice and tessellates it again (Skin).
-    pub patch_steps: Option<(u32, bool)>,
+    pub patch_steps: Option<(u32, bool, bool)>,
     /// A patch sub-object selection flowing up (Patch Select, Editable /
     /// Edit Patch): level 1 Vertex, 2 Handle, 3 Edge, 4 Patch, 5 Element
     /// with lattice vertex, handle, edge or patch indices.
@@ -1512,7 +1512,7 @@ impl Modifier {
                 ("Layer Opacity", Float(layer_opacity.get())), ("Mode", Int(mode.get())),
             ],
             Modifier::EditPoly { .. } | Modifier::EditMesh { .. } | Modifier::EditSpline { .. } => Vec::new(),
-            Modifier::EditPatch { patch, .. } => vec![("View Steps", Int(patch.steps.get())), ("Show Interior Edges", Bool(patch.show_interior))],
+            Modifier::EditPatch { patch, .. } => vec![("View Steps", Int(patch.steps.get())), ("Render Steps", Int(patch.render_steps.get())), ("Show Interior Edges", Bool(patch.show_interior)), ("Use True Patch Normals", Bool(patch.true_normals))],
             Modifier::Extrude { amount, segments, cap_start, cap_end } => vec![
                 ("Amount", Float(amount.get())), ("Segments", Int(segments.get())), ("Cap Start", Bool(cap_start.get())), ("Cap End", Bool(cap_end.get())),
             ],
@@ -1643,6 +1643,8 @@ impl Modifier {
             (Modifier::Surface { steps, .. }, "Steps") => *steps = u.min(100),
             (Modifier::EditPatch { patch, .. }, "View Steps") => patch.steps.set(u.min(100)),
             (Modifier::EditPatch { patch, .. }, "Show Interior Edges") => patch.show_interior = b,
+            (Modifier::EditPatch { patch, .. }, "Render Steps") => patch.render_steps.set(u.min(100)),
+            (Modifier::EditPatch { patch, .. }, "Use True Patch Normals") => patch.true_normals = b,
             (Modifier::BevelProfile { cap_start, .. }, "Cap Start") => *cap_start = b,
             (Modifier::BevelProfile { cap_end, .. }, "Cap End") => *cap_end = b,
             (Modifier::AffectRegion(d), "Falloff") => d.falloff.set(v.max(0.0)),
@@ -2287,7 +2289,7 @@ impl Modifier {
                 let sh = v.shape.take().ok_or("Surface needs a spline cage below it")?;
                 v.mesh = loom_shape::trim::surface(&sh, *threshold, *steps, *flip, *remove_interior);
                 v.patch = Some(loom_shape::trim::surface_patches(&sh, *threshold, *flip, *remove_interior));
-                v.patch_steps = Some((*steps, false));
+                v.patch_steps = Some((*steps, false, false));
                 v.selection = None;
                 Ok(v)
             }
@@ -2338,8 +2340,8 @@ impl Modifier {
                     None => (0..pm.patches.len()).collect(),
                 };
                 pm.delete_patches(&del);
-                let (steps, interior) = v.patch_steps.unwrap_or((crate::node::ObjectKind::PATCH_GRID_STEPS, false));
-                v.mesh = pm.tessellate(steps, interior);
+                let (steps, interior, normals) = v.patch_steps.unwrap_or((crate::node::ObjectKind::PATCH_GRID_STEPS, false, false));
+                v.mesh = pm.tessellate_normals(steps, interior, normals);
                 v.patch = Some(pm);
                 v.selection = None;
                 Ok(v)
@@ -2577,7 +2579,7 @@ impl Modifier {
                     let input = if quads.get() { polys } else { loom_mesh::mesh_mods::triangulate(&polys)? };
                     let patch = crate::node::PatchObject::from_patch(loom_mesh::patch::PatchMesh::from_mesh(&input));
                     v.mesh = patch.surface();
-                    v.patch_steps = Some((patch.steps.get(), patch.show_interior));
+                    v.patch_steps = Some(patch.tessellation());
                     v.patch = Some(patch.patch);
                 }
                 v.selection = None;
@@ -2644,7 +2646,7 @@ impl Modifier {
                 if v.mesh.vertex_count() != *input_vertices || v.mesh.face_count() != *input_faces {
                     return Err("topology changed below: its edits were dropped".into());
                 }
-                let mut out = StackValue { mesh: patch.surface(), selection: None, shape: None, shape_selection: None, warnings: Vec::new(), patch: Some(patch.patch.clone()), patch_steps: Some((patch.steps.get(), patch.show_interior)), patch_selection: patch.passes_up.clone() };
+                let mut out = StackValue { mesh: patch.surface(), selection: None, shape: None, shape_selection: None, warnings: Vec::new(), patch: Some(patch.patch.clone()), patch_steps: Some(patch.tessellation()), patch_selection: patch.passes_up.clone() };
                 patch_selection_to_mesh(&mut out);
                 Ok(out)
             }

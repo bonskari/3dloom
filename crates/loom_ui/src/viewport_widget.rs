@@ -680,6 +680,9 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                                 let _ = app.dispatch(Command::CloneOptions { kind: loom_commands::CloneKind::Copy, copies: 1, name: None, offset: None, rotate_deg: None, scale: None });
                             } else if edge_shift {
                                 let _ = app.dispatch(Command::ShiftExtrudeEdges);
+                            } else if mods.shift && app.state.selection_mode == SelectionMode::Vertex && app.state.patch_selected() {
+                                // Shift+Move of patch handles: their vertices become Corner (refused without handles).
+                                let _ = app.dispatch(Command::PatchShiftMoveHandles);
                             }
                             set_constraint_from_handle(app, handle);
                         }
@@ -705,18 +708,26 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                     {
                         let object_level = app.state.selection_mode == SelectionMode::Object;
                         let edge_shift = mods.shift && matches!(app.state.selection_mode, SelectionMode::Edge | SelectionMode::Border) && !app.state.spline_selected();
+                        // Shift on a patch handle moves it on its own (its vertex becomes Corner).
+                        let patch_shift = mods.shift && app.state.selection_mode == SelectionMode::Vertex && app.state.patch_selected();
                         // Sub-objects (not splines, whose knots have their own drags; Shift extrudes edges/borders).
                         let pick = if object_level {
                             pick_object(app, p, rect, view, proj)
-                        } else if (!mods.shift || edge_shift) && !app.state.spline_selected() {
-                            pick_at(app, p, rect, view, proj, view_proj).filter(|k| matches!(k, Pick::SubObject { .. }))
+                        } else if (!mods.shift || edge_shift || patch_shift) && !app.state.spline_selected() {
+                            pick_at(app, p, rect, view, proj, view_proj).filter(|k| match k {
+                                Pick::SubObject { mesh, id } => !patch_shift || crate::patch_modes::is_handle(app, app.world_meshes()[*mesh].0, *id),
+                                Pick::Object(_) => false,
+                            })
                         } else {
                             None
                         };
                         // Selection Lock: a drag anywhere transforms the locked selection.
                         let locked = app.state.selection_locked && app.has_selection();
                         if pick.is_some() || locked {
-                            if let Some(pick) = pick.filter(|_| !locked) {
+                            if let (Some(Pick::SubObject { mesh, id }), true, false) = (pick, patch_shift, locked) {
+                                let node = app.world_meshes()[mesh].0;
+                                crate::patch_modes::shift_handle_press(app, node, id);
+                            } else if let Some(pick) = pick.filter(|_| !locked) {
                                 let selected = match pick {
                                     Pick::Object(i) => app.state.selection.contains(&app.world_meshes()[i].0),
                                     Pick::SubObject { mesh, id } => app.state.sub_selection.contains(app.world_meshes()[mesh].0, id),
@@ -3059,7 +3070,7 @@ fn draw_patch_lattice(painter: &egui::Painter, app: &LoomApp, view_proj: Mat4, v
     for id in &app.state.selection {
         let Some(node) = app.state.scene.node(*id) else { continue };
         let Some(p) = node.edit_patch() else { continue };
-        let world = app.state.scene.world_matrix(*id);
+        let world = app.state.scene.object_matrix(*id);
         let at = |v: glam::Vec3| project_world_to_screen(world.transform_point3(v), view_proj, viewport_rect);
         let pm = &p.patch;
         // Edges of hidden patches only are not drawn.

@@ -127,7 +127,14 @@ pub fn import(state: &mut AppState, path: &Path) -> Result<Vec<NodeId>, String> 
         let name = if taken.contains(base) { unique_name(base, &taken) } else { base.to_owned() };
         taken.insert(name.clone());
         let object = match &n.kind {
-            FbxKind::Mesh { mesh, .. } => ObjectKind::EditablePoly(loom_scene::PolyObject::from_mesh(mesh.clone())),
+            FbxKind::Mesh { mesh, .. } => {
+                // The file's first material is ID 1, stored as 0 like Set ID 1.
+                let mut mesh = mesh.clone();
+                for f in mesh.faces_mut() {
+                    f.material_id = f.material_id.saturating_sub(1);
+                }
+                ObjectKind::EditablePoly(loom_scene::PolyObject::from_mesh(mesh))
+            }
             FbxKind::Camera { fov_deg } => ObjectKind::camera_object(*fov_deg),
             FbxKind::Light(l) => ObjectKind::Light(Box::new(light_from_fbx(l))),
             FbxKind::Bone { length, .. } if o.bones_as_dummies => ObjectKind::dummy(length.max(0.001) * 0.25),
@@ -567,7 +574,13 @@ pub fn export(state: &AppState, ids: &[NodeId], path: &Path) -> Result<Value, St
                         }
                         vec![m.name.clone()]
                     }
-                    None => loom_fbx::material_names(&mesh, &node.materials),
+                    None => {
+                        // Set ID 1 (stored 0) is the file's first material.
+                        for f in mesh.faces_mut() {
+                            f.material_id = f.material_id.saturating_add(1);
+                        }
+                        loom_fbx::material_names(&mesh, &node.materials)
+                    }
                 };
                 FbxKind::Mesh { materials, mesh }
             }

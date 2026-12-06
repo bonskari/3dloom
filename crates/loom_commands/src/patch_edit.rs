@@ -50,6 +50,8 @@ pub fn handles(c: &Command) -> bool {
             | C::PatchSetSmoothing { .. }
             | C::PatchSelectBySmoothing { .. }
             | C::PatchCreateShape { .. }
+            | C::PatchShiftMoveHandles
+            | C::PatchSubdivide
     )
 }
 
@@ -89,12 +91,36 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         C::PatchExtrude { amount, outline } => {
             state.mesh_patch.patch_extrude = amount;
             state.mesh_patch.patch_outline = outline;
+            let (start, finish) = (state.mesh_patch.patch_bevel_start, state.mesh_patch.patch_bevel_finish);
             edit(state, "Extrude", |pm, sel| {
                 if sel.patches.is_empty() {
                     return Err("select patches first".into());
                 }
-                pm.extrude(&sel.patches, amount, outline)
+                pm.bevel(&sel.patches, amount, outline, start, finish)
             })
+        }
+        C::PatchShiftMoveHandles => edit(state, "Corner", |pm, sel| {
+            let vs: BTreeSet<u32> = sel.handles.iter().filter_map(|h| handle_vertex(pm, *h)).collect();
+            if vs.is_empty() {
+                return Err("Shift+Move: select handles first".into());
+            }
+            pm.corner.retain(|v| !vs.contains(v));
+            pm.corner.extend(vs);
+            Ok(())
+        }),
+        C::PatchSubdivide => {
+            if !matches!(patch_level(state), 3..=5) {
+                return Err("Subdivide works at the Edge, Patch and Element levels".into());
+            }
+            let propagate = state.mesh_patch.patch_propagate;
+            let r = edit(state, "Subdivide", |pm, sel| {
+                if pm.subdivide(&sel.patches, &sel.edges, propagate) == 0 {
+                    return Err("Subdivide: select edges or patches first".into());
+                }
+                Ok(())
+            });
+            state.sub_selection.clear();
+            r
         }
         C::PatchRelax => {
             let (a, it, keep) = (state.mesh_patch.relax_amount, state.mesh_patch.relax_iterations, state.mesh_patch.relax_keep_boundary);
@@ -199,7 +225,7 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         }
         C::PatchWeldTargetMode => toggle_pick(state, PickMode::PatchWeldTarget, &[1], "Weld Target works at the Vertex level"),
         C::PatchBindMode => toggle_pick(state, PickMode::PatchBind, &[1], "Bind works at the Vertex level"),
-        C::PatchCreateMode => toggle_pick(state, PickMode::PatchCreate, &[4, 5], "Create works at the Patch and Element levels"),
+        C::PatchCreateMode => toggle_pick(state, PickMode::PatchCreate, &[1, 4, 5], "Create works at the Vertex, Patch and Element levels"),
         C::PatchTangentCopyMode => toggle_pick(state, PickMode::PatchTangentCopy, &[1, 2], "Tangent Copy works at the Vertex and Handle levels"),
         C::PatchTangentPasteMode => {
             if state.mesh_patch.patch_tangent.is_none() {
@@ -330,6 +356,8 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
 #[derive(Default)]
 struct PatchSel {
     verts: Vec<u32>,
+    /// Handles (lattice handle indices) picked at the Vertex or Handle level.
+    handles: Vec<u32>,
     edges: Vec<usize>,
     patches: Vec<usize>,
 }
@@ -341,7 +369,7 @@ fn resolve(node: &Node, pm: &PatchMesh, ids: &BTreeSet<SubObjectId>) -> PatchSel
     for id in ids {
         match id {
             SubObjectId::Vertex(v) if v.0 < nv => s.verts.push(v.0),
-            SubObjectId::Vertex(_) => {}
+            SubObjectId::Vertex(v) => s.handles.push(v.0 - nv),
             SubObjectId::Edge(e) => {
                 if let Some((a, b)) = cage.edge_vertices(*e) {
                     if let Some((i, _)) = pm.edge_index(a.0, b.0) {
@@ -405,6 +433,49 @@ fn edit_node(state: &mut AppState, id: NodeId, label: &str, f: impl FnOnce(&mut 
     Ok(selection_json(state))
 }
 
+/// Edit Vertex Colors: the selected patch vertices (or those of the
+/// selected edges / patches) take `f`.
+pub fn paint_vertices(state: &mut AppState, label: &str, f: impl Fn(&mut loom_mesh::patch::VertexPaint)) -> Result<Value, String> {
+    edit(state, label, |pm, sel| {
+        let mut vs: BTreeSet<u32> = sel.verts.iter().copied().collect();
+        vs.extend(sel.edges.iter().filter_map(|e| pm.edges.get(*e)).flat_map(|e| e.v));
+        vs.extend(sel.patches.iter().filter_map(|p| pm.patches.get(*p)).flat_map(|p| p.v.clone()));
+        if vs.is_empty() {
+            return Err(format!("{label}: select patch vertices first"));
+        }
+        for v in vs {
+            let mut p = pm.paint_of(v);
+            f(&mut p);
+            pm.set_paint(v, p);
+        }
+        Ok(())
+    })
+}
+
+/// Select Vertex By: the patch vertices whose colour (or illumination) is
+/// within `range` of `target` in each channel, at the Vertex level.
+pub fn select_by_paint(state: &mut AppState, target: [f32; 3], range: [f32; 3], illumination: bool) -> Result<Value, String> {
+    let ids: Vec<NodeId> = state.selection.iter().copied().filter(|id| state.scene.node(*id).is_some_and(|n| n.edit_patch().is_some())).collect();
+    if ids.is_empty() {
+        return Err("Select Vertex By: select an Editable Patch".into());
+    }
+    if patch_level(state) != 1 {
+        crate::execute(state, Command::SubObjectLevel { level: 1 })?;
+    }
+    state.sub_selection.clear();
+    for id in ids {
+        let Some(pm) = state.scene.node(id).and_then(|n| n.edit_patch()).map(|o| o.patch.clone()) else { continue };
+        for v in 0..pm.verts.len() as u32 {
+            let p = pm.paint_of(v);
+            let c = if illumination { p.illum } else { p.color };
+            if (0..3).all(|i| (c[i] - target[i]).abs() <= range[i] + 1e-6) {
+                state.sub_selection.insert(id, SubObjectId::Vertex(VertexId(v)));
+            }
+        }
+    }
+    Ok(selection_json(state))
+}
+
 /// The vertex handle `h` sits at.
 fn handle_vertex(pm: &PatchMesh, h: u32) -> Option<u32> {
     pm.edges.iter().find_map(|e| (0..2).find(|s| e.vec[*s] == h).map(|s| e.v[s]))
@@ -430,6 +501,16 @@ fn toggle_pick(state: &mut AppState, mode: PickMode, levels: &[u32], wrong_level
 /// Create: one more corner. The fourth makes a quad; a click on a corner
 /// already in the sequence makes a tri from three (with fewer, nothing).
 fn create_point(state: &mut AppState, node: u64, vertex: Option<u32>, point: [f32; 3]) -> Result<Value, String> {
+    // The Vertex level: each click is a new vertex of its own.
+    if patch_level(state) == 1 {
+        let to_local = state.scene.object_matrix(NodeId(node)).inverse();
+        return edit_node(state, NodeId(node), "Create Vertex", |pm| {
+            let v = pm.verts.len() as u32;
+            pm.verts.push(to_local.transform_point3(glam::Vec3::from(point)));
+            pm.loose.push(v);
+            Ok(())
+        });
+    }
     let seq = &mut state.mesh_patch.patch_create;
     if seq.iter().any(|(n, _, _)| *n != node) {
         seq.clear();
@@ -575,9 +656,12 @@ fn create_shape(state: &mut AppState, name: Option<String>) -> Result<Value, Str
 pub fn delete_selection(state: &mut AppState) -> Result<Value, String> {
     let r = edit(state, "Delete", |pm, sel| {
         let del = pm.patches_of_selection(&sel.verts, &sel.edges, &sel.patches);
-        if del.is_empty() {
+        // Lone vertices (Create at the Vertex level) go too.
+        let lone = sel.verts.iter().any(|v| pm.loose.contains(v));
+        if del.is_empty() && !lone {
             return Err("select sub-objects to delete".into());
         }
+        pm.loose.retain(|v| !sel.verts.contains(v));
         pm.delete_patches(&del.into_iter().collect::<Vec<_>>());
         Ok(())
     });
@@ -631,9 +715,10 @@ pub fn input_lattice(state: &AppState, id: NodeId, at: usize) -> PatchObject {
         None => state.scene.node(id).map(|n| (n.object.patch_mesh(), n.object.patch_steps())).unwrap_or_default(),
     };
     let mut obj = PatchObject::from_patch(patch.unwrap_or_default());
-    if let Some((s, interior)) = steps {
+    if let Some((s, interior, normals)) = steps {
         obj.steps.set(s);
         obj.show_interior = interior;
+        obj.true_normals = normals;
     }
     obj
 }

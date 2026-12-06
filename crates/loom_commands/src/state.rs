@@ -147,6 +147,11 @@ pub struct MeshPatchSettings {
     /// vertex or world point).
     #[serde(skip)]
     pub patch_create: Vec<(u64, Option<u32>, [f32; 3])>,
+    /// Editable Patch > Geometry > Subdivide > Propagate.
+    pub patch_propagate: bool,
+    /// Editable Patch > Extrude & Bevel > Bevel Smoothing: Start and Finish.
+    pub patch_bevel_start: loom_mesh::patch::BevelSmoothing,
+    pub patch_bevel_finish: loom_mesh::patch::BevelSmoothing,
 }
 
 impl Default for MeshPatchSettings {
@@ -178,6 +183,9 @@ impl Default for MeshPatchSettings {
             patch_detach_reorient: false,
             patch_attach_reorient: false,
             patch_create: Vec::new(),
+            patch_propagate: true,
+            patch_bevel_start: loom_mesh::patch::BevelSmoothing::Linear,
+            patch_bevel_finish: loom_mesh::patch::BevelSmoothing::Linear,
         }
     }
 }

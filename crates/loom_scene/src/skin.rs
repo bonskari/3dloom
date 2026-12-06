@@ -855,8 +855,8 @@ pub fn apply(data: &SkinData, mut v: StackValue, ctx: &EvalCtx<'_>) -> Result<St
             let (verts, vecs) = out.split_at(nv);
             patch.verts = verts.to_vec();
             patch.vecs = vecs.to_vec();
-            let (steps, interior) = v.patch_steps.unwrap_or((5, false));
-            v.mesh = patch.tessellate(steps, interior);
+            let (steps, interior, normals) = v.patch_steps.unwrap_or((5, false, false));
+            v.mesh = patch.tessellate_normals(steps, interior, normals);
         }
         None => {
             for (vx, p) in v.mesh.vertices_mut().iter_mut().zip(out) {

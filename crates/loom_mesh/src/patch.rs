@@ -74,6 +74,55 @@ pub struct PatchMesh {
     /// all of its handles.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lock_handles: bool,
+    /// Vertices Create made at the Vertex level that no patch uses yet:
+    /// kept when unused vertices are dropped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loose: Vec<u32>,
+    /// Surface Properties > Edit Vertex Colors, per vertex (empty, or past
+    /// its end: white, white, opaque).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint: Vec<VertexPaint>,
+}
+
+/// A patch vertex's colour, illumination colour and alpha (linear 0-1).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct VertexPaint {
+    pub color: [f32; 3],
+    pub illum: [f32; 3],
+    pub alpha: f32,
+}
+
+impl Default for VertexPaint {
+    fn default() -> Self {
+        Self { color: [1.0; 3], illum: [1.0; 3], alpha: 1.0 }
+    }
+}
+
+impl VertexPaint {
+    fn mix(items: &[(VertexPaint, f32)]) -> VertexPaint {
+        let mut out = VertexPaint { color: [0.0; 3], illum: [0.0; 3], alpha: 0.0 };
+        for (p, w) in items {
+            for k in 0..3 {
+                out.color[k] += p.color[k] * w;
+                out.illum[k] += p.illum[k] * w;
+            }
+            out.alpha += p.alpha * w;
+        }
+        out
+    }
+}
+
+/// Bevel Smoothing: how the side patches of an extrusion meet the patches
+/// around them (Start) and the extruded patches (Finish).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum BevelSmoothing {
+    /// The sides leave the surface along it (small angles to the neighbours).
+    Smooth,
+    /// Straight sides.
+    #[default]
+    Linear,
+    /// The sides' handles are left as the extrusion made them.
+    None,
 }
 
 /// Cubic Bezier point.
@@ -82,10 +131,49 @@ fn bez(p: [Vec3; 4], t: f32) -> Vec3 {
     p[0] * (s * s * s) + p[1] * (3.0 * s * s * t) + p[2] * (3.0 * s * t * t) + p[3] * (t * t * t)
 }
 
+/// A cubic cut in half (de Casteljau at 0.5).
+fn split_half(c: [Vec3; 4]) -> ([Vec3; 4], [Vec3; 4]) {
+    let (q0, q1, q2) = (c[0].lerp(c[1], 0.5), c[1].lerp(c[2], 0.5), c[2].lerp(c[3], 0.5));
+    let (r0, r1) = (q0.lerp(q1, 0.5), q1.lerp(q2, 0.5));
+    let m = r0.lerp(r1, 0.5);
+    ([c[0], q0, r0, m], [m, r1, q2, c[3]])
+}
+
+/// The cubic from `p0` to `p3` passing through `q1` at a third and `q2` at two thirds.
+fn fit_cubic(p0: Vec3, q1: Vec3, q2: Vec3, p3: Vec3) -> [Vec3; 4] {
+    let a = q1 * 27.0 - p0 * 8.0 - p3;
+    let b = q2 * 27.0 - p0 - p3 * 8.0;
+    [p0, (a * 2.0 - b) / 18.0, (b * 2.0 - a) / 18.0, p3]
+}
+
 impl PatchMesh {
     /// The edge joining `a` and `b`: (index, true when stored as b→a).
     pub fn edge_index(&self, a: u32, b: u32) -> Option<(usize, bool)> {
         self.edges.iter().position(|e| e.v == [a, b]).map(|i| (i, false)).or_else(|| self.edges.iter().position(|e| e.v == [b, a]).map(|i| (i, true)))
+    }
+
+    /// Vertex `v`'s colours (white and opaque unless painted).
+    pub fn paint_of(&self, v: u32) -> VertexPaint {
+        self.paint.get(v as usize).copied().unwrap_or_default()
+    }
+
+    /// Sets vertex `v`'s colours (the list grows to it).
+    pub fn set_paint(&mut self, v: u32, p: VertexPaint) {
+        if self.paint.len() <= v as usize {
+            self.paint.resize(v as usize + 1, VertexPaint::default());
+        }
+        self.paint[v as usize] = p;
+    }
+
+    /// A new vertex at `p` with the colours of `like` (none: white).
+    fn push_vertex(&mut self, p: Vec3, like: Option<u32>) -> u32 {
+        let id = self.verts.len() as u32;
+        self.verts.push(p);
+        if let Some(l) = like.filter(|_| !self.paint.is_empty()) {
+            let c = self.paint_of(l);
+            self.set_paint(id, c);
+        }
+        id
     }
 
     /// The edge a–b, made with straight handles (at a third and two thirds)
@@ -104,6 +192,7 @@ impl PatchMesh {
 
     /// Adds a patch on existing vertices (edges made as needed).
     pub fn add_patch(&mut self, v: Vec<u32>) -> usize {
+        self.loose.retain(|l| !v.contains(l));
         for k in 0..v.len() {
             self.ensure_edge(v[k], v[(k + 1) % v.len()]);
         }
@@ -238,7 +327,8 @@ impl PatchMesh {
             let push = |pm: &mut PatchMesh, v: Vec<u32>| {
                 let i = pm.add_patch(v);
                 pm.patches[i].smoothing_groups = face.smoothing_groups;
-                pm.patches[i].material_id = face.material_id;
+                // Mesh faces store ID − 1 (Set ID 1 is 0); patches the ID itself.
+                pm.patches[i].material_id = face.material_id.saturating_add(1);
             };
             match ids.len() {
                 3 | 4 => push(&mut pm, ids),
@@ -257,15 +347,26 @@ impl PatchMesh {
     /// segments. Edges inside a patch are invisible unless `interior`
     /// (Show Interior Edges).
     pub fn tessellate(&self, steps: u32, interior: bool) -> Mesh {
-        self.tessellate_with(steps, interior, true).or_else(|_| self.tessellate_with(steps, interior, false)).unwrap_or_default()
+        self.tessellate_normals(steps, interior, false)
     }
 
-    fn tessellate_with(&self, steps: u32, interior: bool, shared: bool) -> Result<Mesh, String> {
+    /// As `tessellate`; with `true_normals` (Use True Patch Normals) every
+    /// face corner carries the patch surface's own normal there as an
+    /// explicit normal, instead of shading by smoothing groups.
+    pub fn tessellate_normals(&self, steps: u32, interior: bool, true_normals: bool) -> Mesh {
+        self.tessellate_with(steps, interior, true, true_normals).or_else(|_| self.tessellate_with(steps, interior, false, true_normals)).unwrap_or_default()
+    }
+
+    fn tessellate_with(&self, steps: u32, interior: bool, shared: bool, true_normals: bool) -> Result<Mesh, String> {
         let n = (steps.min(100) + 1) as usize;
         let mut im = IndexedMesh::default();
         let mut vis: Vec<Vec<bool>> = Vec::new();
         let mut corner_ids: HashMap<(usize, u32), u32> = HashMap::new();
         let mut edge_ids: HashMap<(usize, usize, usize), u32> = HashMap::new();
+        let painted = !self.paint.is_empty();
+        let attrs = |p: VertexPaint| (p.color, p.illum, p.alpha, false);
+        // Central differences (the Bezier polynomials run on past the patch).
+        const E: f32 = 1e-3;
         for (pi, p) in self.patches.iter().enumerate() {
             let scope = if shared { usize::MAX } else { pi };
             if p.v.iter().any(|v| *v as usize >= self.verts.len()) || !(p.v.len() == 3 || p.v.len() == 4) {
@@ -275,7 +376,13 @@ impl PatchMesh {
             let mut edge_point = |im: &mut IndexedMesh, a: u32, b: u32, k: usize| -> u32 {
                 if k == 0 || k == n {
                     let v = if k == 0 { a } else { b };
-                    return *corner_ids.entry((scope, v)).or_insert_with(|| im.add_vertex(self.verts[v as usize], None));
+                    return *corner_ids.entry((scope, v)).or_insert_with(|| {
+                        let id = im.add_vertex(self.verts[v as usize], None);
+                        if painted {
+                            im.vattrs[id as usize] = attrs(self.paint_of(v));
+                        }
+                        id
+                    });
                 }
                 let (ei, rev) = self.edge_index(a, b).unwrap_or((usize::MAX, false));
                 let kk = if rev { n - k } else { k };
@@ -286,15 +393,34 @@ impl PatchMesh {
                 let curve = if ei == usize::MAX { self.edge_curve(a, b) } else { let e = &self.edges[ei]; self.edge_curve(e.v[0], e.v[1]) };
                 let t = if ei == usize::MAX { k as f32 / n as f32 } else { kk as f32 / n as f32 };
                 let id = im.add_vertex(bez(curve, t), None);
+                if painted {
+                    let (x, y) = if ei == usize::MAX { (a, b) } else { (self.edges[ei].v[0], self.edges[ei].v[1]) };
+                    im.vattrs[id as usize] = attrs(VertexPaint::mix(&[(self.paint_of(x), 1.0 - t), (self.paint_of(y), t)]));
+                }
                 if ei != usize::MAX {
                     edge_ids.insert(key, id);
                 }
                 id
             };
-            let face = |ids: Vec<u32>| IndexedFace { ids, smoothing_groups: p.smoothing_groups, material_id: p.material_id, hidden: p.hidden, ..Default::default() };
+            let face = |ids: Vec<u32>, normals: Option<Vec<Vec3>>| {
+                let mut f = IndexedFace { ids, smoothing_groups: p.smoothing_groups, material_id: p.material_id.saturating_sub(1), hidden: p.hidden, ..Default::default() };
+                if let Some(ns) = normals {
+                    f.uv.insert(crate::NORMALS_CHANNEL, ns);
+                }
+                f
+            };
+            let corner_paint: Vec<VertexPaint> = p.v.iter().map(|v| self.paint_of(*v)).collect();
             if p.is_quad() {
                 let v = &p.v;
                 let net = self.quad_net(p);
+                let at = |u: f32, w: f32| {
+                    let rows: [Vec3; 4] = std::array::from_fn(|jj| bez([net[0][jj], net[1][jj], net[2][jj], net[3][jj]], u));
+                    bez(rows, w)
+                };
+                let normal = |i: usize, j: usize| {
+                    let (u, w) = (i as f32 / n as f32, j as f32 / n as f32);
+                    (at(u + E, w) - at(u - E, w)).cross(at(u, w + E) - at(u, w - E)).normalize_or_zero()
+                };
                 let mut g = vec![vec![0u32; n + 1]; n + 1];
                 for (i, row) in g.iter_mut().enumerate() {
                     for (j, cell) in row.iter_mut().enumerate() {
@@ -308,20 +434,33 @@ impl PatchMesh {
                             edge_point(&mut im, v[1], v[2], j)
                         } else {
                             let (u, w) = (i as f32 / n as f32, j as f32 / n as f32);
-                            let rows: [Vec3; 4] = std::array::from_fn(|jj| bez([net[0][jj], net[1][jj], net[2][jj], net[3][jj]], u));
-                            im.add_vertex(bez(rows, w), None)
+                            let id = im.add_vertex(at(u, w), None);
+                            if painted {
+                                let c = &corner_paint;
+                                im.vattrs[id as usize] = attrs(VertexPaint::mix(&[(c[0], (1.0 - u) * (1.0 - w)), (c[1], u * (1.0 - w)), (c[2], u * w), (c[3], (1.0 - u) * w)]));
+                            }
+                            id
                         };
                     }
                 }
                 for j in 0..n {
                     for i in 0..n {
-                        im.faces.push(face(vec![g[i][j], g[i + 1][j], g[i + 1][j + 1], g[i][j + 1]]));
+                        let ns = true_normals.then(|| vec![normal(i, j), normal(i + 1, j), normal(i + 1, j + 1), normal(i, j + 1)]);
+                        im.faces.push(face(vec![g[i][j], g[i + 1][j], g[i + 1][j + 1], g[i][j + 1]], ns));
                         vis.push(vec![interior || j == 0, interior || i + 1 == n, interior || j + 1 == n, interior || i == 0]);
                     }
                 }
             } else {
                 let v = &p.v;
                 let net = self.tri_net(p);
+                // The normal at (a, b, c) / n: along corner 0 → 1 across corner 0 → 2.
+                let normal = |q: (usize, usize)| {
+                    let (b, c) = (q.0 as f32 / n as f32, q.1 as f32 / n as f32);
+                    let a = 1.0 - b - c;
+                    let db = net.point(a - E, b + E, c) - net.point(a + E, b - E, c);
+                    let dc = net.point(a - E, b, c + E) - net.point(a + E, b, c - E);
+                    db.cross(dc).normalize_or_zero()
+                };
                 // Point (a, b, c), a + b + c = n: weights towards corners 0, 1, 2.
                 let mut pts: HashMap<(usize, usize), u32> = HashMap::new();
                 for b in 0..=n {
@@ -334,7 +473,13 @@ impl PatchMesh {
                         } else if b == 0 {
                             edge_point(&mut im, v[2], v[0], a)
                         } else {
-                            im.add_vertex(net.point(a as f32 / n as f32, b as f32 / n as f32, c as f32 / n as f32), None)
+                            let (wa, wb, wc) = (a as f32 / n as f32, b as f32 / n as f32, c as f32 / n as f32);
+                            let id = im.add_vertex(net.point(wa, wb, wc), None);
+                            if painted {
+                                let k = &corner_paint;
+                                im.vattrs[id as usize] = attrs(VertexPaint::mix(&[(k[0], wa), (k[1], wb), (k[2], wc)]));
+                            }
+                            id
                         };
                         pts.insert((b, c), id);
                     }
@@ -348,7 +493,8 @@ impl PatchMesh {
                         let tri_cells = [[(b, c), (b + 1, c), (b, c + 1)]];
                         let down = if n - b - c >= 2 { Some([(b + 1, c), (b + 1, c + 1), (b, c + 1)]) } else { None };
                         for cell in tri_cells.iter().chain(down.iter()) {
-                            im.faces.push(face(cell.iter().map(|q| pts[q]).collect()));
+                            let ns = true_normals.then(|| cell.iter().map(|q| normal(*q)).collect());
+                            im.faces.push(face(cell.iter().map(|q| pts[q]).collect(), ns));
                             vis.push((0..3).map(|k| interior || on_border(cell[k], cell[(k + 1) % 3])).collect());
                         }
                     }
@@ -398,7 +544,7 @@ impl PatchMesh {
                 ids.reverse();
             }
             used.extend(directed(&ids));
-            im.faces.push(IndexedFace { ids, smoothing_groups: p.smoothing_groups, material_id: p.material_id, hidden: p.hidden, ..Default::default() });
+            im.faces.push(IndexedFace { ids, smoothing_groups: p.smoothing_groups, material_id: p.material_id.saturating_sub(1), hidden: p.hidden, ..Default::default() });
         }
         im.build().or_else(|_| loose.build()).unwrap_or_default()
     }
@@ -484,10 +630,15 @@ impl PatchMesh {
             .flat_map(|p| (0..p.v.len()).filter_map(|k| self.edge_index(p.v[k], p.v[(k + 1) % p.v.len()]).map(|x| x.0)).collect::<Vec<_>>())
             .collect();
         let edges: Vec<PatchEdge> = used_edges.iter().map(|i| self.edges[*i].clone()).collect();
-        let used_v: BTreeSet<u32> = self.patches.iter().flat_map(|p| p.v.iter().copied()).chain(edges.iter().flat_map(|e| e.v)).collect();
+        let loose: Vec<u32> = self.loose.iter().copied().filter(|v| (*v as usize) < self.verts.len()).collect();
+        let used_v: BTreeSet<u32> = self.patches.iter().flat_map(|p| p.v.iter().copied()).chain(edges.iter().flat_map(|e| e.v)).chain(loose.iter().copied()).collect();
         let used_h: BTreeSet<u32> = edges.iter().flat_map(|e| e.vec).collect();
         let vmap: BTreeMap<u32, u32> = used_v.iter().enumerate().map(|(i, v)| (*v, i as u32)).collect();
         let hmap: BTreeMap<u32, u32> = used_h.iter().enumerate().map(|(i, h)| (*h, i as u32)).collect();
+        if !self.paint.is_empty() {
+            self.paint = used_v.iter().map(|v| self.paint_of(*v)).collect();
+        }
+        self.loose = loose.iter().map(|v| vmap[v]).collect();
         self.verts = used_v.iter().map(|v| self.verts[*v as usize]).collect();
         self.vecs = used_h.iter().map(|h| self.vecs[*h as usize]).collect();
         self.edges = edges.into_iter().map(|e| PatchEdge { v: [vmap[&e.v[0]], vmap[&e.v[1]]], vec: [hmap[&e.vec[0]], hmap[&e.vec[1]]] }).collect();
@@ -582,6 +733,7 @@ impl PatchMesh {
     pub fn extract(&self, ids: &[usize]) -> PatchMesh {
         let keep: BTreeSet<usize> = ids.iter().copied().filter(|p| *p < self.patches.len()).collect();
         let mut out = self.clone();
+        out.loose.clear();
         let mut i = 0;
         out.patches.retain(|_| {
             let k = keep.contains(&i);
@@ -600,8 +752,7 @@ impl PatchMesh {
         let users: Vec<usize> = (0..self.patches.len()).filter(|p| self.patches[*p].v.contains(&v)).collect();
         let mut added = 0;
         for &p in users.iter().skip(1) {
-            let nv = self.verts.len() as u32;
-            self.verts.push(self.verts[v as usize]);
+            let nv = self.push_vertex(self.verts[v as usize], Some(v));
             let corners = self.patches[p].v.clone();
             let n = corners.len();
             let k = corners.iter().position(|c| *c == v).expect("the patch uses the vertex");
@@ -630,6 +781,7 @@ impl PatchMesh {
     /// Delete (vertex level): the patches using the vertices go.
     pub fn delete_vertices(&mut self, verts: &[u32]) {
         let del: BTreeSet<u32> = verts.iter().copied().collect();
+        self.loose.retain(|v| !del.contains(v));
         let ids: Vec<usize> = self.patches.iter().enumerate().filter(|(_, p)| p.v.iter().any(|v| del.contains(v))).map(|(i, _)| i).collect();
         self.delete_patches(&ids);
     }
@@ -727,6 +879,7 @@ impl PatchMesh {
         for b in &mut self.binds {
             (b.vert, b.a, b.b) = (map(b.vert), map(b.a), map(b.b));
         }
+        self.loose = self.loose.iter().map(|v| map(*v)).collect::<BTreeSet<u32>>().into_iter().collect();
         self.binds.retain(|b| b.vert != b.a && b.vert != b.b && b.a != b.b);
         // A welded vertex is Corner only when every vertex fused into it was.
         let was: BTreeSet<u32> = self.corner.iter().copied().collect();
@@ -830,6 +983,13 @@ impl PatchMesh {
     /// grows (or shrinks) their outline in their plane (Bevel). The
     /// patches keep their ids.
     pub fn extrude(&mut self, ids: &[usize], amount: f32, outline: f32) -> Result<(), String> {
+        self.bevel(ids, amount, outline, BevelSmoothing::Linear, BevelSmoothing::Linear)
+    }
+
+    /// Extrude with Bevel Smoothing: `start` shapes where the side patches
+    /// leave the patches around the selection, `finish` where they meet the
+    /// extruded patches. The sides are in smoothing group 1.
+    pub fn bevel(&mut self, ids: &[usize], amount: f32, outline: f32, start: BevelSmoothing, finish: BevelSmoothing) -> Result<(), String> {
         let sel: BTreeSet<usize> = ids.iter().copied().filter(|p| *p < self.patches.len()).collect();
         if sel.is_empty() {
             return Err("select patches first".into());
@@ -849,14 +1009,30 @@ impl PatchMesh {
             }
         }
         let outline_edges: Vec<(u32, u32)> = directed.iter().copied().filter(|(a, b)| !directed.contains(&(*b, *a))).collect();
+        // From each outline vertex into the selection (towards its patches' centres).
+        let mut inward: BTreeMap<u32, Vec3> = BTreeMap::new();
+        for p in &sel {
+            let c = self.patches[*p].v.iter().map(|v| self.verts[*v as usize]).sum::<Vec3>() / self.patches[*p].v.len() as f32;
+            for v in &self.patches[*p].v {
+                *inward.entry(*v).or_default() += c - self.verts[*v as usize];
+            }
+        }
+        // The normal of the patches around each vertex that stay (Start).
+        let mut around: BTreeMap<u32, Vec3> = BTreeMap::new();
+        for (i, p) in self.patches.iter().enumerate().filter(|(i, _)| !sel.contains(i)) {
+            let n = self.patch_normal(i);
+            for v in &p.v {
+                *around.entry(*v).or_default() += n;
+            }
+        }
         // New vertices.
         let mut map: BTreeMap<u32, u32> = BTreeMap::new();
         let mut delta: BTreeMap<u32, Vec3> = BTreeMap::new();
         for (v, n) in &normals {
             let d = n.normalize_or_zero() * amount;
-            map.insert(*v, self.verts.len() as u32);
+            let id = self.push_vertex(self.verts[*v as usize] + d, Some(*v));
+            map.insert(*v, id);
             delta.insert(*v, d);
-            self.verts.push(self.verts[*v as usize] + d);
         }
         // Outline: the outline vertices move in the plane.
         if outline != 0.0 {
@@ -889,11 +1065,39 @@ impl PatchMesh {
             let v: Vec<u32> = self.patches[*p].v.iter().map(|v| map[v]).collect();
             self.patches[*p].v = v;
         }
-        for (a, b) in outline_edges {
+        for (a, b) in &outline_edges {
             let src = self.patches[*sel.iter().next().unwrap()].clone();
-            let i = self.add_patch(vec![a, b, map[&b], map[&a]]);
-            self.patches[i].smoothing_groups = src.smoothing_groups;
+            let i = self.add_patch(vec![*a, *b, map[b], map[a]]);
+            self.patches[i].smoothing_groups = 1;
             self.patches[i].material_id = src.material_id;
+        }
+        // Bevel Smoothing: Smooth turns a side edge's handle into the plane of
+        // the surface it leaves (Start: the patches around, into the
+        // selection; Finish: the extruded patches, outward); Linear and None
+        // keep the straight sides the extrusion made.
+        let ends: BTreeSet<u32> = outline_edges.iter().flat_map(|(a, b)| [*a, *b]).collect();
+        for v in ends {
+            let top = map[&v];
+            let [p0, mut h0, mut h1, p3] = self.edge_curve(v, top);
+            let third = p0.distance(p3) / 3.0;
+            let flat = |d: Vec3, n: Vec3| {
+                let n = n.normalize_or_zero();
+                (d - n * d.dot(n)).normalize_or_zero()
+            };
+            let into = inward.get(&v).copied().unwrap_or_default();
+            if start == BevelSmoothing::Smooth {
+                let d = flat(into, around.get(&v).copied().unwrap_or_default());
+                if d != Vec3::ZERO && around.contains_key(&v) {
+                    h0 = p0 + d * third;
+                }
+            }
+            if finish == BevelSmoothing::Smooth {
+                let d = flat(-into, normals[&v]);
+                if d != Vec3::ZERO {
+                    h1 = p3 + d * third;
+                }
+            }
+            self.set_edge_handles(v, top, h0, h1);
         }
         self.compact();
         Ok(())
@@ -1025,6 +1229,12 @@ impl PatchMesh {
         self.patches.extend(other.patches.iter().map(|p| Patch { v: p.v.iter().map(|v| v + nv).collect(), ..p.clone() }));
         self.binds.extend(other.binds.iter().map(|b| PatchBind { vert: b.vert + nv, a: b.a + nv, b: b.b + nv, t: b.t }));
         self.corner.extend(other.corner.iter().map(|v| v + nv));
+        self.loose.extend(other.loose.iter().map(|v| v + nv));
+        if !other.paint.is_empty() {
+            for v in 0..other.verts.len() as u32 {
+                self.set_paint(nv + v, other.paint_of(v));
+            }
+        }
     }
 
     /// Flip (normals) of the patches.
@@ -1034,6 +1244,207 @@ impl PatchMesh {
                 pa.v.reverse();
             }
         }
+    }
+
+    /// Geometry > Subdivide: each patch of `patches` splits into four (its
+    /// edges at their midpoints); each patch along an edge of `edges` splits
+    /// in two across it (a quad's opposite edge splits too, a tri's halves
+    /// meet at its opposite corner). A patch left with split edges that do
+    /// not pair up splits into four. With `propagate`, the neighbours across
+    /// every split edge split as well, so no crack opens; without, they keep
+    /// the whole edge. The split follows the Bezier curves exactly; new
+    /// vertices take the colours between their ends. Returns how many
+    /// patches were split.
+    pub fn subdivide(&mut self, patches: &[usize], edges: &[usize], propagate: bool) -> usize {
+        let key = |a: u32, b: u32| (a.min(b), a.max(b));
+        let sides = |p: &Patch| (0..p.v.len()).map(|k| key(p.v[k], p.v[(k + 1) % p.v.len()])).collect::<Vec<_>>();
+        let picked: BTreeSet<(u32, u32)> = edges.iter().filter_map(|e| self.edges.get(*e)).map(|e| key(e.v[0], e.v[1])).collect();
+        let mut split = picked.clone();
+        // Patch → whole (four) or the corner index k whose side k–k+1 halves it.
+        let mut plan: BTreeMap<usize, Option<usize>> = BTreeMap::new();
+        let mut whole: BTreeSet<usize> = patches.iter().copied().filter(|p| *p < self.patches.len()).collect();
+        for p in &whole {
+            split.extend(sides(&self.patches[*p]));
+        }
+        // The patches split: the picked ones and those along the picked edges (all the
+        // patches the split edges reach, with Propagate).
+        let mut candidates: BTreeSet<usize> = whole.clone();
+        candidates.extend((0..self.patches.len()).filter(|p| sides(&self.patches[*p]).iter().any(|s| picked.contains(s))));
+        loop {
+            let mut changed = false;
+            for p in 0..self.patches.len() {
+                if !candidates.contains(&p) {
+                    continue;
+                }
+                let sd = sides(&self.patches[p]);
+                let on: Vec<usize> = (0..sd.len()).filter(|k| split.contains(&sd[*k])).collect();
+                if on.is_empty() {
+                    continue;
+                }
+                let quad = sd.len() == 4;
+                let decision = if whole.contains(&p) {
+                    None
+                } else if quad && on.iter().all(|k| *k % 2 == on[0] % 2) {
+                    Some(on[0] % 2)
+                } else if !quad && on.len() == 1 {
+                    Some(on[0])
+                } else {
+                    whole.insert(p);
+                    None
+                };
+                let needs: Vec<(u32, u32)> = match decision {
+                    None => sd.clone(),
+                    Some(k) if quad => vec![sd[k], sd[k + 2]],
+                    Some(k) => vec![sd[k]],
+                };
+                for s in needs {
+                    if split.insert(s) {
+                        changed = true;
+                    }
+                }
+                if plan.insert(p, decision) != Some(decision) {
+                    changed = true;
+                }
+            }
+            if propagate {
+                for p in 0..self.patches.len() {
+                    if !plan.contains_key(&p) && sides(&self.patches[p]).iter().any(|s| split.contains(s)) && candidates.insert(p) {
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        if plan.is_empty() {
+            return 0;
+        }
+        let orig = self.clone();
+        // Split edges: the midpoint vertex and the two half curves.
+        let mut mid: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+        for &(a, b) in &split {
+            if orig.edge_index(a, b).is_none() {
+                continue;
+            }
+            let c = orig.edge_curve(a, b);
+            let (l, r) = split_half(c);
+            let m = self.push_vertex(l[3], None);
+            if !orig.paint.is_empty() {
+                self.set_paint(m, VertexPaint::mix(&[(orig.paint_of(a), 0.5), (orig.paint_of(b), 0.5)]));
+            }
+            self.push_edge(a, m, l[1], l[2]);
+            self.push_edge(m, b, r[1], r[2]);
+            mid.insert((a, b), m);
+        }
+        let mid_of = |a: u32, b: u32| mid.get(&key(a, b)).copied();
+        let mut out: Vec<Patch> = Vec::new();
+        for (pi, p) in orig.patches.iter().enumerate() {
+            let Some(decision) = plan.get(&pi) else {
+                out.push(p.clone());
+                continue;
+            };
+            let like = |v: Vec<u32>| Patch { v, ..p.clone() };
+            let v = &p.v;
+            let paint = |w: &[(u32, f32)]| VertexPaint::mix(&w.iter().map(|(x, f)| (orig.paint_of(*x), *f)).collect::<Vec<_>>());
+            if p.is_quad() {
+                let b = orig.quad_net(p);
+                // The iso-curve at u = 0.5 (from side 0–1 to side 3–2) and at v = 0.5 (side 0–3 to side 1–2).
+                let at_u: [Vec3; 4] = std::array::from_fn(|j| bez([b[0][j], b[1][j], b[2][j], b[3][j]], 0.5));
+                let at_v: [Vec3; 4] = std::array::from_fn(|i| bez(b[i], 0.5));
+                match decision {
+                    None => {
+                        let (Some(m01), Some(m12), Some(m32), Some(m03)) = (mid_of(v[0], v[1]), mid_of(v[1], v[2]), mid_of(v[3], v[2]), mid_of(v[0], v[3])) else {
+                            out.push(p.clone());
+                            continue;
+                        };
+                        let c = self.push_vertex(bez(at_u, 0.5), None);
+                        if !orig.paint.is_empty() {
+                            self.set_paint(c, paint(&[(v[0], 0.25), (v[1], 0.25), (v[2], 0.25), (v[3], 0.25)]));
+                        }
+                        let (lu, ru) = split_half(at_u);
+                        let (lv, rv) = split_half(at_v);
+                        self.push_edge(m01, c, lu[1], lu[2]);
+                        self.push_edge(c, m32, ru[1], ru[2]);
+                        self.push_edge(m03, c, lv[1], lv[2]);
+                        self.push_edge(c, m12, rv[1], rv[2]);
+                        out.extend([like(vec![v[0], m01, c, m03]), like(vec![m01, v[1], m12, c]), like(vec![c, m12, v[2], m32]), like(vec![m03, c, m32, v[3]])]);
+                    }
+                    Some(0) => {
+                        let (Some(m01), Some(m32)) = (mid_of(v[0], v[1]), mid_of(v[3], v[2])) else {
+                            out.push(p.clone());
+                            continue;
+                        };
+                        self.push_edge(m01, m32, at_u[1], at_u[2]);
+                        out.extend([like(vec![v[0], m01, m32, v[3]]), like(vec![m01, v[1], v[2], m32])]);
+                    }
+                    Some(_) => {
+                        let (Some(m12), Some(m03)) = (mid_of(v[1], v[2]), mid_of(v[0], v[3])) else {
+                            out.push(p.clone());
+                            continue;
+                        };
+                        self.push_edge(m03, m12, at_v[1], at_v[2]);
+                        out.extend([like(vec![v[0], v[1], m12, m03]), like(vec![m03, m12, v[2], v[3]])]);
+                    }
+                }
+            } else {
+                let net = orig.tri_net(p);
+                // The curve on the surface between two barycentric points, as a cubic through its thirds.
+                let curve = |x: [f32; 3], y: [f32; 3]| {
+                    let q = |t: f32| net.point(x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t);
+                    fit_cubic(q(0.0), q(1.0 / 3.0), q(2.0 / 3.0), q(1.0))
+                };
+                let bary = |k: usize, f: f32| {
+                    let mut w = [0.0; 3];
+                    w[k] += 1.0 - f;
+                    w[(k + 1) % 3] += f;
+                    w
+                };
+                match decision {
+                    None => {
+                        let (Some(m0), Some(m1), Some(m2)) = (mid_of(v[0], v[1]), mid_of(v[1], v[2]), mid_of(v[2], v[0])) else {
+                            out.push(p.clone());
+                            continue;
+                        };
+                        let (w0, w1, w2) = (bary(0, 0.5), bary(1, 0.5), bary(2, 0.5));
+                        for (a, b, wa, wb) in [(m0, m1, w0, w1), (m1, m2, w1, w2), (m2, m0, w2, w0)] {
+                            let c = curve(wa, wb);
+                            self.push_edge(a, b, c[1], c[2]);
+                        }
+                        out.extend([like(vec![v[0], m0, m2]), like(vec![m0, v[1], m1]), like(vec![m2, m1, v[2]]), like(vec![m0, m1, m2])]);
+                    }
+                    Some(k) => {
+                        let k = *k;
+                        let (a, b, o) = (v[k], v[(k + 1) % 3], v[(k + 2) % 3]);
+                        let Some(m) = mid_of(a, b) else {
+                            out.push(p.clone());
+                            continue;
+                        };
+                        let mut wo = [0.0; 3];
+                        wo[(k + 2) % 3] = 1.0;
+                        let c = curve(bary(k, 0.5), wo);
+                        self.push_edge(m, o, c[1], c[2]);
+                        out.extend([like(vec![a, m, o]), like(vec![m, b, o])]);
+                    }
+                }
+            }
+        }
+        self.patches = out;
+        self.compact();
+        self.apply_binds();
+        plan.len()
+    }
+
+    /// A new edge a–b with handles `ha` next to `a` and `hb` next to `b`
+    /// (unless the edge exists).
+    fn push_edge(&mut self, a: u32, b: u32, ha: Vec3, hb: Vec3) {
+        if self.edge_index(a, b).is_some() {
+            return;
+        }
+        let h0 = self.vecs.len() as u32;
+        self.vecs.push(ha);
+        self.vecs.push(hb);
+        self.edges.push(PatchEdge { v: [a, b], vec: [h0, h0 + 1] });
     }
 
     /// The patches joined to `seed` through shared edges (Element).
