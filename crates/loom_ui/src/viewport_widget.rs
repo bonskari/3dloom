@@ -457,6 +457,10 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                             }
                         }
                     }
+                    // Editable Patch > Weld Target / Bind: a drag from a vertex.
+                    if crate::patch_modes::drag(app, &ctx, &pointer, response.hovered(), p, &projection) {
+                        app.drag_select_start = None;
+                    }
                     // Extrude / Chamfer mode: the drag sets the value with a live preview.
                     if crate::poly_modes::drag(app, &ctx, &pointer, response.hovered(), p, &projection) {
                         app.drag_select_start = None;
@@ -1099,6 +1103,8 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                                         crate::spline_modes::click(app, p, rect, view_proj);
                                     } else if crate::poly_modes::is_poly_pick(app.state.pick_mode) {
                                         crate::poly_modes::click(app, index, p, rect, view, proj);
+                                    } else if crate::patch_modes::is_patch_pick(app.state.pick_mode) {
+                                        crate::patch_modes::click(app, index, p, rect, view, proj);
                                     } else if app.state.pick_mode.is_none()
                                         && (crate::poly_modes::normals_pick(app, &projection, None, p, mods)
                                             || crate::poly_modes::vertex_paint_face_pick(app, &projection, None, p, mods)

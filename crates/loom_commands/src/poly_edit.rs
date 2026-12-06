@@ -1027,6 +1027,13 @@ fn select_by_half(state: &mut AppState, axis: crate::Axis, invert: bool) -> Resu
 }
 
 fn attach_node(state: &mut AppState, other: NodeId) -> Result<Value, String> {
+    // An Editable Patch takes the other object as patches.
+    if let Some(target) = state.selection.iter().copied().find(|id| state.scene.node(*id).is_some_and(|n| n.edit_patch().is_some())) {
+        if other == target {
+            return Err("cannot attach an object to itself".into());
+        }
+        return crate::patch_edit::attach(state, target, other);
+    }
     let Some(target) = selected_polys(state).first().copied() else { return Err("select an Editable Poly to attach to".into()) };
     if other == target {
         return Err("cannot attach an object to itself".into());

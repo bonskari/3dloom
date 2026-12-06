@@ -20,6 +20,17 @@ pub fn level_of(mode: SelectionMode) -> Option<SubLevel> {
     })
 }
 
+/// The first selected node's active stack entry and its level, when the entry has
+/// levels the selection mode does not stand for (every entry but the poly / mesh /
+/// patch editing and selection ones, whose levels follow the selection mode).
+fn own_level_entry(state: &AppState) -> Option<(usize, u32)> {
+    use loom_scene::Modifier as M;
+    let node = state.scene.node(*state.selection.iter().next()?)?;
+    let slot = node.modifiers.get(node.active_entry?)?;
+    let follows_mode = matches!(slot.modifier, M::EditPoly { .. } | M::PolySelect { .. } | M::EditMesh { .. } | M::MeshSelect { .. } | M::EditPatch { .. } | M::PatchSelect { .. });
+    (!follows_mode && !slot.modifier.sub_levels().is_empty()).then_some((node.active_entry?, slot.sub_level))
+}
+
 /// A level key toggles its level; the same key again returns to the top.
 fn set_level(state: &mut AppState, mode: SelectionMode) -> Result<Value, String> {
     let mode = if state.selection_mode == mode { SelectionMode::Object } else { mode };
@@ -141,6 +152,20 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             };
             let level = if crate::mesh_edit::current_level(state) == level { 0 } else { level };
             crate::execute(state, C::SubObjectLevel { level })
+        }
+        // A stack entry with levels of its own (Gizmo / Center, Control Points, Vertex /
+        // Segment / Spline, ...): keys 1-5 take its levels in list order; again, the top.
+        C::VertexLevel | C::EdgeLevel | C::BorderLevel | C::FaceLevel | C::ElementLevel if own_level_entry(state).is_some() => {
+            let (index, current) = own_level_entry(state).unwrap();
+            let level = match cmd {
+                C::VertexLevel => 1,
+                C::EdgeLevel => 2,
+                C::BorderLevel => 3,
+                C::FaceLevel => 4,
+                _ => 5,
+            };
+            let level = if current == level { 0 } else { level };
+            crate::stack::execute(state, C::ModifierSubobjectLevel { index: index as u32, level })
         }
         C::VertexLevel => set_level(state, SelectionMode::Vertex),
         C::EdgeLevel => set_level(state, SelectionMode::Edge),

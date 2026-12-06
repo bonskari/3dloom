@@ -20,6 +20,11 @@ pub fn handles(c: &Command) -> bool {
             | C::ConvertToEditablePatch
             | C::CreatePatchGrid { .. }
             | C::SubObjectLevel { .. }
+            | C::SubObjectLevel1
+            | C::SubObjectLevel2
+            | C::SubObjectLevel3
+            | C::SubObjectLevel4
+            | C::SubObjectLevel5
             | C::MeshPatchSetting { .. }
             | C::MeshEdgeVisibility { .. }
             | C::MeshAutoEdge
@@ -58,6 +63,11 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             Ok(json!({ "id": id.0, "name": state.scene.node(id).map(|n| n.name.clone()) }))
         }
         C::SubObjectLevel { level } => sub_object_level(state, level),
+        C::SubObjectLevel1 => level_key(state, 1),
+        C::SubObjectLevel2 => level_key(state, 2),
+        C::SubObjectLevel3 => level_key(state, 3),
+        C::SubObjectLevel4 => level_key(state, 4),
+        C::SubObjectLevel5 => level_key(state, 5),
         C::MeshPatchSetting { name, value } => setting(state, &name, value),
         C::MeshEdgeVisibility { visible } => edit_edges(state, if visible { "Visible" } else { "Invisible" }, |m, es, _| Ok(tri_mesh::set_visibility(m, es, visible))),
         C::MeshAutoEdge => {
@@ -207,6 +217,22 @@ pub fn current_level(state: &AppState) -> u32 {
     }
 }
 
+/// Main UI "Sub-Object Level 1-5" (keys 1-5): the level of the selected object, or
+/// of its active stack entry when that has levels; the level it is at already
+/// returns to the top.
+fn level_key(state: &mut AppState, level: u32) -> Result<Value, String> {
+    let Some(&first) = state.selection.iter().next() else { return Err("select an object first".into()) };
+    let node = state.scene.node(first).ok_or("missing node")?;
+    let current = match node.active_entry.filter(|a| !node.modifiers[*a].modifier.sub_levels().is_empty()) {
+        Some(a) => node.modifiers[a].sub_level,
+        None if mesh_or_patch_selected(state) => current_level(state),
+        None if state.selection_mode == SelectionMode::Object => 0,
+        None => crate::state::base_sub_levels(&node.object).iter().position(|(_, m)| *m == state.selection_mode).map_or(0, |i| i as u32 + 1),
+    };
+    // Straight to the level, not through execute() again (deep frames in debug builds).
+    sub_object_level(state, if current == level { 0 } else { level })
+}
+
 fn sub_object_level(state: &mut AppState, level: u32) -> Result<Value, String> {
     let Some(&first) = state.selection.iter().next() else { return Err("select an object first".into()) };
     let node = state.scene.node(first).ok_or("missing node")?;
@@ -266,6 +292,10 @@ fn setting(state: &mut AppState, name: &str, value: f64) -> Result<Value, String
         "Filter Vertices" if b || s.filter_vectors => s.filter_vertices = b,
         "Filter Vectors" if b || s.filter_vertices => s.filter_vectors = b,
         "Filter Vertices" | "Filter Vectors" => return Err("Filter: Vertices and Vectors cannot both be off".into()),
+        "Weld Target Pixels" => s.patch_target_pixels = v.max(1.0),
+        "Tangent Length" => s.patch_tangent_length = b,
+        "Detach Reorient" => s.patch_detach_reorient = b,
+        "Attach Reorient" => s.patch_attach_reorient = b,
         _ => return Err(format!("no Editable Mesh / Patch setting {name:?}")),
     }
     Ok(json!({ "settings": serde_json::to_value(&state.mesh_patch).unwrap_or_default() }))

@@ -31,6 +31,7 @@ pub mod toolbars;
 pub mod viewport_gizmo;
 mod viewport_widget;
 pub mod poly_modes;
+pub mod patch_modes;
 mod skin_view;
 mod morph_view;
 mod curve_graph;

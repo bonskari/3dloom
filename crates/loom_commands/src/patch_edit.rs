@@ -4,7 +4,7 @@
 
 use crate::command::{Command, SelectOp};
 use crate::execute::{commit, selection_json};
-use crate::state::{AppState, SelectionMode, SubObjectId};
+use crate::state::{AppState, PickMode, SelectionMode, SubObjectId};
 use loom_mesh::patch::PatchMesh;
 use loom_mesh::{FaceId, HalfEdgeId, VertexId};
 use loom_scene::{Change, Node, NodeId, ObjectKind, PatchObject};
@@ -13,12 +13,49 @@ use std::collections::BTreeSet;
 
 pub fn handles(c: &Command) -> bool {
     use Command as C;
-    matches!(c, C::PatchAddTri | C::PatchAddQuad | C::PatchWeld | C::PatchDelete | C::PatchExtrude { .. } | C::PatchRelax | C::PatchFlipNormals | C::PatchBreak | C::PatchDetach { .. } | C::PatchHide | C::PatchUnhideAll | C::PatchSelectOpenEdges | C::PatchGetSelection { .. } | C::PatchSelectById { .. })
+    matches!(
+        c,
+        C::PatchAddTri
+            | C::PatchAddQuad
+            | C::PatchWeld
+            | C::PatchDelete
+            | C::PatchExtrude { .. }
+            | C::PatchRelax
+            | C::PatchFlipNormals
+            | C::PatchBreak
+            | C::PatchDetach { .. }
+            | C::PatchHide
+            | C::PatchUnhideAll
+            | C::PatchSelectOpenEdges
+            | C::PatchGetSelection { .. }
+            | C::PatchSelectById { .. }
+            | C::PatchWeldTargetMode
+            | C::PatchWeldTarget { .. }
+            | C::PatchBindMode
+            | C::PatchBind { .. }
+            | C::PatchUnbind
+            | C::PatchCreateMode
+            | C::PatchCreatePoint { .. }
+            | C::PatchTangentCopyMode
+            | C::PatchTangentPasteMode
+            | C::PatchTangentCopy { .. }
+            | C::PatchTangentPaste { .. }
+            | C::PatchVertexType { .. }
+            | C::PatchLockHandles { .. }
+            | C::PatchSmooth
+            | C::PatchUnify
+            | C::PatchFlipNormalMode
+            | C::PatchFlipPatch { .. }
+            | C::PatchSetId { .. }
+            | C::PatchSetSmoothing { .. }
+            | C::PatchSelectBySmoothing { .. }
+            | C::PatchCreateShape { .. }
+    )
 }
 
 pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
     use Command as C;
-    let edits = !matches!(cmd, C::PatchSelectOpenEdges | C::PatchGetSelection { .. } | C::PatchSelectById { .. });
+    let edits = !matches!(cmd, C::PatchSelectOpenEdges | C::PatchGetSelection { .. } | C::PatchSelectById { .. } | C::PatchTangentCopy { .. } | C::PatchSelectBySmoothing { .. } | C::PatchCreateShape { .. });
     if edits && state.selection.iter().any(|id| state.scene.node(*id).is_some_and(|n| n.patch_select_active())) {
         return Err(format!("{}: Patch Select only selects; use Edit Patch to change the patch", cmd.name()));
     }
@@ -160,6 +197,131 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             }
             Ok(selection_json(state))
         }
+        C::PatchWeldTargetMode => toggle_pick(state, PickMode::PatchWeldTarget, &[1], "Weld Target works at the Vertex level"),
+        C::PatchBindMode => toggle_pick(state, PickMode::PatchBind, &[1], "Bind works at the Vertex level"),
+        C::PatchCreateMode => toggle_pick(state, PickMode::PatchCreate, &[4, 5], "Create works at the Patch and Element levels"),
+        C::PatchTangentCopyMode => toggle_pick(state, PickMode::PatchTangentCopy, &[1, 2], "Tangent Copy works at the Vertex and Handle levels"),
+        C::PatchTangentPasteMode => {
+            if state.mesh_patch.patch_tangent.is_none() {
+                return Err("Tangent Paste: copy a handle first".into());
+            }
+            toggle_pick(state, PickMode::PatchTangentPaste, &[1, 2], "Tangent Paste works at the Vertex and Handle levels")
+        }
+        C::PatchWeldTarget { node, from, to } => {
+            let r = edit_node(state, NodeId(node), "Weld Target", |pm| if pm.weld_to(from, to) { Ok(()) } else { Err("Weld Target: drag one vertex onto another".into()) });
+            state.sub_selection.clear();
+            r
+        }
+        C::PatchBind { node, vertex, edge } => edit_node(state, NodeId(node), "Bind", |pm| pm.bind(vertex, edge as usize)),
+        C::PatchUnbind => edit(state, "Unbind", |pm, sel| {
+            if pm.unbind(&sel.verts) == 0 {
+                return Err("Unbind: select bound vertices first".into());
+            }
+            Ok(())
+        }),
+        C::PatchTangentCopy { node, handle } => {
+            let pm = &state.scene.node(NodeId(node)).and_then(|n| n.edit_patch()).ok_or("Tangent Copy: pick a handle of an Editable Patch")?.patch;
+            let v = handle_vertex(pm, handle).ok_or("Tangent Copy: no such handle")?;
+            let d = pm.vecs[handle as usize] - pm.verts[v as usize];
+            state.mesh_patch.patch_tangent = Some(d.to_array());
+            // Copy ends at the click.
+            if state.pick_mode == Some(PickMode::PatchTangentCopy) {
+                state.pick_mode = None;
+            }
+            Ok(json!({ "tangent": d.to_array() }))
+        }
+        C::PatchTangentPaste { node, handle } => {
+            let copied = glam::Vec3::from(state.mesh_patch.patch_tangent.ok_or("Tangent Paste: copy a handle first")?);
+            let length = state.mesh_patch.patch_tangent_length;
+            edit_node(state, NodeId(node), "Tangent Paste", |pm| {
+                let v = handle_vertex(pm, handle).ok_or("Tangent Paste: no such handle")?;
+                let at = pm.verts[v as usize];
+                let own = pm.vecs[handle as usize].distance(at);
+                let len = if length || own < 1e-6 { copied.length() } else { own };
+                pm.vecs[handle as usize] = at + copied.normalize_or_zero() * len;
+                Ok(())
+            })
+        }
+        C::PatchCreatePoint { node, vertex, point } => create_point(state, node, vertex, point),
+        C::PatchVertexType { corner } => edit(state, if corner { "Corner" } else { "Coplanar" }, |pm, sel| {
+            if sel.verts.is_empty() {
+                return Err("Coplanar / Corner: select patch vertices first".into());
+            }
+            pm.corner.retain(|v| !sel.verts.contains(v));
+            if corner {
+                pm.corner.extend(sel.verts.iter().copied());
+            }
+            Ok(())
+        }),
+        C::PatchLockHandles { on } => edit(state, "Lock Handles", |pm, _| {
+            pm.lock_handles = on;
+            Ok(())
+        }),
+        C::PatchSmooth => {
+            let level = patch_level(state);
+            edit(state, "Patch Smooth", |pm, sel| {
+                let verts: Vec<u32> = if level == 0 {
+                    (0..pm.verts.len() as u32).collect()
+                } else {
+                    let mut v: BTreeSet<u32> = sel.verts.iter().copied().collect();
+                    v.extend(sel.edges.iter().filter_map(|e| pm.edges.get(*e)).flat_map(|e| e.v));
+                    v.extend(sel.patches.iter().filter_map(|p| pm.patches.get(*p)).flat_map(|p| p.v.clone()));
+                    v.into_iter().collect()
+                };
+                if verts.is_empty() {
+                    return Err("Patch Smooth: select sub-objects first (or go to the object level)".into());
+                }
+                pm.smooth_handles(&verts);
+                Ok(())
+            })
+        }
+        C::PatchUnify => edit(state, "Unify", |pm, _| {
+            pm.unify();
+            Ok(())
+        }),
+        C::PatchFlipNormalMode => toggle_pick(state, PickMode::PatchFlipNormal, &[4, 5], "Flip Normal Mode works at the Patch and Element levels"),
+        C::PatchFlipPatch { node, patch } => edit_node(state, NodeId(node), "Flip Normal", |pm| {
+            if (patch as usize) >= pm.patches.len() {
+                return Err("Flip Normal: no such patch".into());
+            }
+            pm.flip(&[patch as usize]);
+            Ok(())
+        }),
+        C::PatchSetId { id } => {
+            if !(1..=65535).contains(&id) {
+                return Err("Set ID: material IDs run from 1 to 65535".into());
+            }
+            edit(state, "Set ID", |pm, sel| {
+                if sel.patches.is_empty() {
+                    return Err("Set ID: select patches first".into());
+                }
+                for p in &sel.patches {
+                    pm.patches[*p].material_id = id as u16;
+                }
+                Ok(())
+            })
+        }
+        C::PatchSetSmoothing { bits, add } => edit(state, "Smoothing Groups", |pm, sel| {
+            if sel.patches.is_empty() {
+                return Err("Smoothing Groups: select patches first".into());
+            }
+            for p in &sel.patches {
+                let g = &mut pm.patches[*p].smoothing_groups;
+                *g = if add { *g | bits } else { bits };
+            }
+            Ok(())
+        }),
+        C::PatchSelectBySmoothing { bits, clear } => {
+            let level = patch_level(state);
+            if !matches!(level, 4 | 5) {
+                return Err("Select By SG: go to the Patch or Element level".into());
+            }
+            if clear {
+                state.sub_selection.clear();
+            }
+            add_to_selection(state, |pm, _| (level, pm.patches.iter().enumerate().filter(|(_, p)| p.smoothing_groups & bits != 0).map(|(i, _)| i as u32).collect()))
+        }
+        C::PatchCreateShape { name } => create_shape(state, name),
         other => Err(format!("not an Editable Patch command: {}", other.name())),
     }
 }
@@ -224,10 +386,89 @@ fn edit(state: &mut AppState, label: &str, mut f: impl FnMut(&mut PatchMesh, &Pa
         let sel = resolve(node, &obj.patch, &sel_ids);
         let mut pm = obj.patch.clone();
         f(&mut pm, &sel)?;
+        pm.apply_binds();
         changes.push(replace_patch_change(node, obj.with_patch(pm)));
     }
     commit(state, label, Change::Group(changes))?;
     Ok(selection_json(state))
+}
+
+/// Edits the lattice of patch object `id` (picked in the viewport, not by the selection).
+fn edit_node(state: &mut AppState, id: NodeId, label: &str, f: impl FnOnce(&mut PatchMesh) -> Result<(), String>) -> Result<Value, String> {
+    let node = state.scene.node(id).ok_or("missing node")?;
+    let obj = node.edit_patch().ok_or_else(|| format!("{label}: pick on an Editable Patch"))?.clone();
+    let mut pm = obj.patch.clone();
+    f(&mut pm)?;
+    pm.apply_binds();
+    let change = replace_patch_change(node, obj.with_patch(pm));
+    commit(state, label, change)?;
+    Ok(selection_json(state))
+}
+
+/// The vertex handle `h` sits at.
+fn handle_vertex(pm: &PatchMesh, h: u32) -> Option<u32> {
+    pm.edges.iter().find_map(|e| (0..2).find(|s| e.vec[*s] == h).map(|s| e.v[s]))
+}
+
+/// A patch mode button: on at the given patch levels, again off.
+fn toggle_pick(state: &mut AppState, mode: PickMode, levels: &[u32], wrong_level: &str) -> Result<Value, String> {
+    if state.pick_mode == Some(mode) {
+        state.pick_mode = None;
+        state.mesh_patch.patch_create.clear();
+        return Ok(json!({ "pick": null }));
+    }
+    if !levels.contains(&patch_level(state)) || !state.patch_selected() {
+        return Err(wrong_level.into());
+    }
+    state.pick_mode = Some(mode);
+    state.pick_source = None;
+    state.poly_drag = None;
+    state.mesh_patch.patch_create.clear();
+    Ok(json!({ "pick": format!("{mode:?}") }))
+}
+
+/// Create: one more corner. The fourth makes a quad; a click on a corner
+/// already in the sequence makes a tri from three (with fewer, nothing).
+fn create_point(state: &mut AppState, node: u64, vertex: Option<u32>, point: [f32; 3]) -> Result<Value, String> {
+    let seq = &mut state.mesh_patch.patch_create;
+    if seq.iter().any(|(n, _, _)| *n != node) {
+        seq.clear();
+    }
+    if let Some(v) = vertex {
+        if seq.iter().any(|(_, w, _)| *w == Some(v)) {
+            return if seq.len() == 3 { finish_create(state) } else { Ok(json!({ "corners": seq.len() })) };
+        }
+    }
+    seq.push((node, vertex, point));
+    if seq.len() == 4 {
+        return finish_create(state);
+    }
+    Ok(json!({ "corners": seq.len() }))
+}
+
+/// The patch from the Create corners so far (three or four); new vertices
+/// for the clicks in free space.
+pub fn finish_create(state: &mut AppState) -> Result<Value, String> {
+    let seq = std::mem::take(&mut state.mesh_patch.patch_create);
+    if !(3..=4).contains(&seq.len()) {
+        return Ok(json!({ "corners": 0 }));
+    }
+    let id = NodeId(seq[0].0);
+    let to_local = state.scene.object_matrix(id).inverse();
+    edit_node(state, id, "Create", |pm| {
+        let mut corners = Vec::new();
+        for (_, v, p) in &seq {
+            match v {
+                Some(v) if (*v as usize) < pm.verts.len() => corners.push(*v),
+                _ => {
+                    pm.verts.push(to_local.transform_point3(glam::Vec3::from(*p)));
+                    corners.push(pm.verts.len() as u32 - 1);
+                }
+            }
+        }
+        pm.add_patch(corners);
+        Ok(())
+    })
 }
 
 /// Detach: the selected patches of the first selected patch object leave
@@ -248,8 +489,11 @@ fn detach(state: &mut AppState, name: Option<String>, copy: bool) -> Result<Valu
     let part = obj.patch.extract(&sel.patches);
     let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| state.scene.next_name("Object"));
     let mut new_node = Node::new(&name, ObjectKind::EditablePatch(obj.with_patch(part)));
-    new_node.transform = node.transform.clone();
-    new_node.object_offset = node.object_offset.clone();
+    // Reorient: the object's local frame goes onto the active grid's origin (the home grid's: the world origin).
+    if !state.mesh_patch.patch_detach_reorient {
+        new_node.transform = node.transform.clone();
+        new_node.object_offset = node.object_offset.clone();
+    }
     new_node.inherit = node.inherit;
     new_node.layer = node.layer;
     new_node.parent = node.parent;
@@ -264,6 +508,67 @@ fn detach(state: &mut AppState, name: Option<String>, copy: bool) -> Result<Valu
     commit(state, "Detach", Change::Group(changes))?;
     state.sub_selection.clear();
     Ok(json!({ "detached": name }))
+}
+
+/// Attach (Editable Patch): `other` joins the selected patch object `target`
+/// as patches (a non-patch object is converted), in place, or with Reorient
+/// in the target's own frame as it was in its own.
+pub fn attach(state: &mut AppState, target: NodeId, other: NodeId) -> Result<Value, String> {
+    let onode = state.scene.node(other).ok_or("missing node")?;
+    let incoming = match onode.edit_patch() {
+        Some(o) => o.patch.clone(),
+        None => onode.object.patch_mesh().unwrap_or_else(|| PatchMesh::from_mesh(&onode.object.display_output())),
+    };
+    if incoming.patches.is_empty() {
+        return Err("Attach: that object has no surface to attach".into());
+    }
+    let m = if state.mesh_patch.patch_attach_reorient { glam::Mat4::IDENTITY } else { state.scene.object_matrix(target).inverse() * state.scene.object_matrix(other) };
+    let tnode = state.scene.node(target).ok_or("missing node")?;
+    let obj = tnode.edit_patch().ok_or("Attach: select an Editable Patch")?.clone();
+    let mut pm = obj.patch.clone();
+    pm.append(&incoming, m);
+    let changes = vec![replace_patch_change(tnode, obj.with_patch(pm)), Change::RemoveNode(other)];
+    commit(state, "Attach", Change::Group(changes))?;
+    state.selection.remove(&other);
+    Ok(json!({ "attached": other.0 }))
+}
+
+/// Create Shape (Edge level): one Bezier spline per selected edge (every
+/// edge with none selected) of the first selected patch object, in world
+/// space as a new Editable Spline.
+fn create_shape(state: &mut AppState, name: Option<String>) -> Result<Value, String> {
+    if patch_level(state) != 3 {
+        return Err("Create Shape: go to the Edge level".into());
+    }
+    let id = state.selection.iter().copied().find(|id| state.scene.node(*id).is_some_and(|n| n.edit_patch().is_some())).ok_or("Create Shape: select an Editable Patch")?;
+    let node = state.scene.node(id).ok_or("missing node")?;
+    let pm = node.edit_patch().ok_or("not a patch")?.patch.clone();
+    let sel_ids: BTreeSet<SubObjectId> = state.sub_selection.iter().filter(|(n, _)| *n == id).map(|(_, s)| s).collect();
+    let mut edges = resolve(node, &pm, &sel_ids).edges;
+    if edges.is_empty() {
+        edges = (0..pm.edges.len()).collect();
+    }
+    let world = state.scene.object_matrix(id);
+    let w = |p: glam::Vec3| world.transform_point3(p);
+    let splines: Vec<loom_shape::Spline> = edges
+        .iter()
+        .map(|e| {
+            let [p0, h0, h1, p1] = pm.edge_curve(pm.edges[*e].v[0], pm.edges[*e].v[1]);
+            let a = loom_shape::Knot::bezier(w(p0), glam::Vec3::ZERO, w(h0) - w(p0));
+            let b = loom_shape::Knot::bezier(w(p1), w(h1) - w(p1), glam::Vec3::ZERO);
+            let mut s = loom_shape::Spline::new(vec![a, b], false);
+            for k in &mut s.knots {
+                k.kind = loom_shape::KnotKind::BezierCorner;
+            }
+            s
+        })
+        .collect();
+    let count = splines.len();
+    let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| state.scene.next_name("Shape"));
+    let shape = loom_shape::Shape::from_splines(splines);
+    let new_node = Node::new(&name, ObjectKind::EditableSpline(loom_scene::ShapeObject::from_shape(shape)));
+    commit(state, "Create Shape", Change::AddNode(new_node))?;
+    Ok(json!({ "name": name, "splines": count }))
 }
 
 /// Delete at a patch level: the patches of the selected vertices, edges or patches.

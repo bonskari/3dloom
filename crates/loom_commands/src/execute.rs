@@ -3181,6 +3181,11 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
                 state.pick_point_a = None;
                 return Ok(json!({ "pick": "CutA" }));
             }
+            // Patch Create: a right-click after three corners makes the tri; otherwise Create ends.
+            if state.pick_mode == Some(PickMode::PatchCreate) && state.mesh_patch.patch_create.len() == 3 {
+                return crate::patch_edit::finish_create(state);
+            }
+            state.mesh_patch.patch_create.clear();
             state.pick_mode = None;
             state.refine_chain = None;
             state.pick_source = None;

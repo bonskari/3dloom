@@ -288,7 +288,13 @@ pub fn quadrants(app: &LoomApp) -> Quadrants {
         };
         t2.extend(ops);
         let t1 = if patch {
-            vec![e("Relax", Command::PatchRelax)]
+            let mut t = vec![e("Relax", Command::PatchRelax)];
+            // Vertex level: the two patch vertex types.
+            if current == 1 {
+                t.push(e("Coplanar", Command::PatchVertexType { corner: false }));
+                t.push(e("Corner", Command::PatchVertexType { corner: true }));
+            }
+            t
         } else {
             let sub = current > 0;
             vec![e("Attach", Command::Attach), if sub { e("Detach", Command::Detach) } else { off("Detach", "needs a sub-object selection") }, e("Explode", Command::MeshExplode { name: None })]

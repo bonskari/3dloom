@@ -199,6 +199,11 @@ pub fn drag(app: &mut LoomApp, ctx: &egui::Context, pointer: &egui::PointerState
         PolyDrag::Chamfer => Command::Chamfer { amount: delta.length() * s.upp, segments: ps.chamfer_segments, open: ps.chamfer_open },
         PolyDrag::Inset => Command::Inset { amount: delta.length() * s.upp, by_polygon: ps.inset_by_polygon },
         // Bevel: stage 1 drag sets height; stage 2 pointer motion sets outline.
+        // Editable Patch > Bevel: the same two stages as an Extrusion and an Outlining.
+        PolyDrag::Bevel if app.state.patch_selected() => match s.bevel_stage2 {
+            None => Command::PatchExtrude { amount: delta.y * s.upp, outline: 0.0 },
+            Some((h, p2)) => Command::PatchExtrude { amount: h, outline: (p2.y - p.y) * s.upp },
+        },
         PolyDrag::Bevel => match s.bevel_stage2 {
             None => Command::Bevel { height: delta.y * s.upp, outline: 0.0, kind: ps.bevel_kind },
             Some((h, p2)) => Command::Bevel { height: h, outline: (p2.y - p.y) * s.upp, kind: ps.bevel_kind },

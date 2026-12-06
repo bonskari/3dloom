@@ -49,12 +49,31 @@ impl Patch {
     }
 }
 
+/// Geometry > Bind: vertex `vert` held on the edge `a`–`b` of another
+/// patch at `t` along it from `a` (Unbind lets it go).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PatchBind {
+    pub vert: u32,
+    pub a: u32,
+    pub b: u32,
+    pub t: f32,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PatchMesh {
     pub verts: Vec<Vec3>,
     pub vecs: Vec<Vec3>,
     pub edges: Vec<PatchEdge>,
     pub patches: Vec<Patch>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub binds: Vec<PatchBind>,
+    /// Vertices of type Corner; every other vertex is Coplanar (the default).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corner: Vec<u32>,
+    /// Selection > Lock Handles: moving one handle of a Corner vertex moves
+    /// all of its handles.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lock_handles: bool,
 }
 
 /// Cubic Bezier point.
@@ -399,6 +418,28 @@ impl PatchMesh {
                 out.vecs[h] = pos(nv + h);
             }
         }
+        // A handle moved at a vertex that stayed: a Coplanar vertex's other
+        // handles turn with it (the same rotation about the vertex, so they
+        // stay in one plane); a Corner vertex's move with it under Lock Handles.
+        for v in 0..nv {
+            if pos(v) != self.verts[v] {
+                continue;
+            }
+            let hs: Vec<usize> = self.edges.iter().flat_map(|e| (0..2).filter(move |s| e.v[*s] as usize == v).map(move |s| e.vec[s] as usize)).collect();
+            let Some(&m) = hs.iter().find(|h| moved_vec[**h]) else { continue };
+            let o = self.verts[v];
+            let (from, to) = ((self.vecs[m] - o).normalize_or_zero(), (pos(nv + m) - o).normalize_or_zero());
+            let corner = self.corner.contains(&(v as u32));
+            for &h in hs.iter().filter(|h| !moved_vec[**h]) {
+                if corner {
+                    if self.lock_handles {
+                        out.vecs[h] = self.vecs[h] + (pos(nv + m) - self.vecs[m]);
+                    }
+                } else if from != Vec3::ZERO && to != Vec3::ZERO {
+                    out.vecs[h] = o + glam::Quat::from_rotation_arc(from, to) * (self.vecs[h] - o);
+                }
+            }
+        }
         for v in 0..nv {
             let delta = pos(v) - self.verts[v];
             if delta == Vec3::ZERO {
@@ -413,6 +454,7 @@ impl PatchMesh {
                 }
             }
         }
+        out.apply_binds();
         out
     }
 
@@ -454,6 +496,14 @@ impl PatchMesh {
                 *v = vmap[v];
             }
         }
+        self.corner = self.corner.iter().filter_map(|v| vmap.get(v).copied()).collect();
+        self.binds.retain_mut(|b| match (vmap.get(&b.vert), vmap.get(&b.a), vmap.get(&b.b)) {
+            (Some(v), Some(a), Some(c)) => {
+                (b.vert, b.a, b.b) = (*v, *a, *c);
+                true
+            }
+            _ => false,
+        });
     }
 
     /// Delete (patch level): the patches go, with what only they used.
@@ -568,6 +618,9 @@ impl PatchMesh {
                 }
             }
             self.patches[p].v[k] = nv;
+            if self.corner.contains(&v) {
+                self.corner.push(nv);
+            }
             added += 1;
         }
         self.compact();
@@ -671,8 +724,105 @@ impl PatchMesh {
             }
         }
         self.patches.retain(|p| p.v.len() >= 3);
+        for b in &mut self.binds {
+            (b.vert, b.a, b.b) = (map(b.vert), map(b.a), map(b.b));
+        }
+        self.binds.retain(|b| b.vert != b.a && b.vert != b.b && b.a != b.b);
+        // A welded vertex is Corner only when every vertex fused into it was.
+        let was: BTreeSet<u32> = self.corner.iter().copied().collect();
+        self.corner = was.iter().copied().filter(|v| map(*v) == *v && target.iter().filter(|(_, t)| **t == *v).all(|(k, _)| was.contains(k))).collect();
         self.compact();
+        self.apply_binds();
         gone
+    }
+
+    /// Weld > Target: vertex `from` fuses to vertex `to` (its handles move
+    /// with it). Returns false when they are one vertex or either is missing.
+    pub fn weld_to(&mut self, from: u32, to: u32) -> bool {
+        let n = self.verts.len() as u32;
+        if from == to || from >= n || to >= n {
+            return false;
+        }
+        let d = self.verts[to as usize] - self.verts[from as usize];
+        self.verts[from as usize] = self.verts[to as usize];
+        for e in &self.edges {
+            for s in 0..2 {
+                if e.v[s] == from {
+                    self.vecs[e.vec[s] as usize] += d;
+                }
+            }
+        }
+        self.weld(&[to, from], 0.0) > 0
+    }
+
+    /// Sets the handles of edge a–b: `ha` next to `a`, `hb` next to `b`.
+    fn set_edge_handles(&mut self, a: u32, b: u32, ha: Vec3, hb: Vec3) {
+        if let Some((i, rev)) = self.edge_index(a, b) {
+            let [h0, h1] = self.edges[i].vec;
+            let (x, y) = if rev { (hb, ha) } else { (ha, hb) };
+            self.vecs[h0 as usize] = x;
+            self.vecs[h1 as usize] = y;
+        }
+    }
+
+    /// The patches using vertex `v`.
+    pub fn vertex_patches(&self, v: u32) -> usize {
+        self.patches.iter().filter(|p| p.v.contains(&v)).count()
+    }
+
+    /// Geometry > Bind: an edge-based vertex `v` (on an open edge, used by
+    /// two patches, so not a corner) is held on edge `e` of another patch
+    /// where the edge passes closest to it. Its edges along the bound edge
+    /// follow the edge curve there, so the two sides meet without a gap.
+    pub fn bind(&mut self, v: u32, e: usize) -> Result<(), String> {
+        let edge = self.edges.get(e).ok_or("Bind: no such edge")?.clone();
+        if (v as usize) >= self.verts.len() {
+            return Err("Bind: no such vertex".into());
+        }
+        if edge.v.contains(&v) {
+            return Err("Bind: the vertex is on that edge already".into());
+        }
+        if self.vertex_patches(v) != 2 || !self.edges.iter().enumerate().any(|(i, x)| x.v.contains(&v) && self.is_open_edge(i)) {
+            return Err("Bind: drag from an edge-based vertex (on an open edge, not a corner)".into());
+        }
+        if !self.is_open_edge(e) {
+            return Err("Bind: bind to an open edge".into());
+        }
+        let [a, b] = edge.v;
+        let curve = self.edge_curve(a, b);
+        let at = self.verts[v as usize];
+        let steps = 200;
+        let t = (0..=steps).map(|i| i as f32 / steps as f32).min_by(|x, y| bez(curve, *x).distance(at).total_cmp(&bez(curve, *y).distance(at))).unwrap_or(0.5);
+        self.binds.retain(|x| x.vert != v);
+        self.binds.push(PatchBind { vert: v, a, b, t: t.clamp(0.01, 0.99) });
+        self.apply_binds();
+        Ok(())
+    }
+
+    /// Unbind: the vertices `verts` are let go. Returns how many were bound.
+    pub fn unbind(&mut self, verts: &[u32]) -> usize {
+        let before = self.binds.len();
+        self.binds.retain(|b| !verts.contains(&b.vert));
+        before - self.binds.len()
+    }
+
+    /// Puts every bound vertex on its edge: the vertex at the edge curve's
+    /// point, the edges from it to the bound edge's ends (when it has them)
+    /// the two halves of the curve split there.
+    pub fn apply_binds(&mut self) {
+        for b in self.binds.clone() {
+            if self.edge_index(b.a, b.b).is_none() || (b.vert as usize) >= self.verts.len() {
+                continue;
+            }
+            let [p0, p1, p2, p3] = self.edge_curve(b.a, b.b);
+            let t = b.t;
+            let (q0, q1, q2) = (p0.lerp(p1, t), p1.lerp(p2, t), p2.lerp(p3, t));
+            let (r0, r1) = (q0.lerp(q1, t), q1.lerp(q2, t));
+            let s = r0.lerp(r1, t);
+            self.verts[b.vert as usize] = s;
+            self.set_edge_handles(b.a, b.vert, q0, r0);
+            self.set_edge_handles(b.vert, b.b, r1, q2);
+        }
     }
 
     /// Extrude (patches): the selected patches move `amount` along their
@@ -778,6 +928,103 @@ impl PatchMesh {
                 }
             }
         }
+    }
+
+    /// Patch Smooth: the handles at `verts` turn into the tangent plane of
+    /// their vertex (the mean normal of its patches), each a third of its
+    /// edge long, so the surface runs smoothly through the vertex. They are
+    /// set from the vertex positions only: doing it again changes nothing.
+    pub fn smooth_handles(&mut self, verts: &[u32]) {
+        let mut normal: BTreeMap<u32, Vec3> = BTreeMap::new();
+        for (i, p) in self.patches.iter().enumerate() {
+            let n = self.patch_normal(i);
+            for v in &p.v {
+                *normal.entry(*v).or_default() += n;
+            }
+        }
+        for e in self.edges.clone() {
+            for s in 0..2 {
+                let (v, w) = (e.v[s], e.v[1 - s]);
+                if !verts.contains(&v) {
+                    continue;
+                }
+                let n = normal.get(&v).copied().unwrap_or_default().normalize_or_zero();
+                let d = self.verts[w as usize] - self.verts[v as usize];
+                let t = (d - n * d.dot(n)).normalize_or_zero();
+                if t != Vec3::ZERO {
+                    self.vecs[e.vec[s] as usize] = self.verts[v as usize] + t * (d.length() / 3.0);
+                }
+            }
+        }
+    }
+
+    /// Unify: the patches of each element turn the way of its first patch
+    /// (patches sharing an edge run along it in opposite directions); a
+    /// closed element whose normals then point inward turns over as a
+    /// whole. Returns how many patches turned.
+    pub fn unify(&mut self) -> usize {
+        let n = self.patches.len();
+        let mut done = vec![false; n];
+        let mut turned = 0;
+        let directed = |p: &Patch| (0..p.v.len()).map(|k| (p.v[k], p.v[(k + 1) % p.v.len()])).collect::<Vec<_>>();
+        for seed in 0..n {
+            if done[seed] {
+                continue;
+            }
+            done[seed] = true;
+            let mut element = vec![seed];
+            let mut stack = vec![seed];
+            while let Some(p) = stack.pop() {
+                let pd = directed(&self.patches[p]);
+                for q in 0..n {
+                    if done[q] {
+                        continue;
+                    }
+                    let qd = directed(&self.patches[q]);
+                    let same = qd.iter().any(|e| pd.contains(e));
+                    let opposite = qd.iter().any(|(a, b)| pd.contains(&(*b, *a)));
+                    if same || opposite {
+                        if same {
+                            self.patches[q].v.reverse();
+                            turned += 1;
+                        }
+                        done[q] = true;
+                        element.push(q);
+                        stack.push(q);
+                    }
+                }
+            }
+            // A closed element: outward when the volume its corner polygons enclose is positive.
+            let edges: Vec<(u32, u32)> = element.iter().flat_map(|p| directed(&self.patches[*p])).collect();
+            let closed = edges.iter().all(|(a, b)| edges.contains(&(*b, *a)));
+            if closed {
+                let vol: f32 = element
+                    .iter()
+                    .map(|p| {
+                        let c: Vec<Vec3> = self.patches[*p].v.iter().map(|v| self.verts[*v as usize]).collect();
+                        (1..c.len() - 1).map(|k| c[0].dot(c[k].cross(c[k + 1]))).sum::<f32>()
+                    })
+                    .sum();
+                if vol < 0.0 {
+                    for p in &element {
+                        self.patches[*p].v.reverse();
+                    }
+                    turned += element.len();
+                }
+            }
+        }
+        turned
+    }
+
+    /// Attach: `other`'s patches come in, its points through `m`.
+    pub fn append(&mut self, other: &PatchMesh, m: glam::Mat4) {
+        let (nv, nh) = (self.verts.len() as u32, self.vecs.len() as u32);
+        self.verts.extend(other.verts.iter().map(|v| m.transform_point3(*v)));
+        self.vecs.extend(other.vecs.iter().map(|v| m.transform_point3(*v)));
+        self.edges.extend(other.edges.iter().map(|e| PatchEdge { v: [e.v[0] + nv, e.v[1] + nv], vec: [e.vec[0] + nh, e.vec[1] + nh] }));
+        self.patches.extend(other.patches.iter().map(|p| Patch { v: p.v.iter().map(|v| v + nv).collect(), ..p.clone() }));
+        self.binds.extend(other.binds.iter().map(|b| PatchBind { vert: b.vert + nv, a: b.a + nv, b: b.b + nv, t: b.t }));
+        self.corner.extend(other.corner.iter().map(|v| v + nv));
     }
 
     /// Flip (normals) of the patches.
@@ -960,5 +1207,131 @@ mod tests {
         pm.delete_patches(&[0, 1]);
         assert_eq!(pm.patches.len(), 2);
         assert_eq!(pm.verts.len(), 6);
+    }
+
+    /// One 20 × 20 quad on the left, two 20 × 10 quads on its right sharing
+    /// its corners 1 and 2, with their middle vertex 4 off the left quad's edge.
+    fn t_junction() -> PatchMesh {
+        let mut pm = PatchMesh::default();
+        for p in [[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0], [20.5, 10.5], [40.0, 0.0], [40.0, 10.0], [40.0, 20.0]] {
+            pm.verts.push(Vec3::new(p[0], p[1], 0.0));
+        }
+        pm.add_patch(vec![0, 1, 2, 3]);
+        pm.add_patch(vec![1, 5, 6, 4]);
+        pm.add_patch(vec![4, 6, 7, 2]);
+        pm
+    }
+
+    #[test]
+    fn bind_holds_an_edge_vertex_on_the_other_patchs_edge() {
+        let mut pm = t_junction();
+        let e = pm.edge_index(1, 2).unwrap().0;
+        assert!(pm.bind(0, e).is_err(), "a corner vertex");
+        pm.bind(4, e).unwrap();
+        assert!(pm.verts[4].distance(Vec3::new(20.0, 10.5, 0.0)) < 0.1, "{:?}", pm.verts[4]);
+        // The bound side follows the edge curve: no gap.
+        let t = pm.binds[0].t;
+        let (whole, half) = (pm.edge_curve(1, 2), pm.edge_curve(1, 4));
+        assert!(bez(half, 0.5).distance(bez(whole, 0.5 * t)) < 1e-4);
+        // Moving an end of the bound edge carries the bound vertex along.
+        let mut cage = pm.cage();
+        cage.vertices_mut()[1].position.z = 6.0;
+        let after = pm.with_cage(&cage);
+        let curve = after.edge_curve(1, 2);
+        assert!(after.verts[4].distance(bez(curve, t)) < 1e-4);
+        assert!(after.verts[4].z > 0.5);
+        let mut free = after.clone();
+        assert_eq!(free.unbind(&[4]), 1);
+        assert!(free.binds.is_empty());
+    }
+
+    #[test]
+    fn weld_to_fuses_a_vertex_onto_another() {
+        let mut pm = PatchMesh::quad_grid(10.0, 10.0, 1, 1);
+        let mut other = PatchMesh::quad_grid(10.0, 10.0, 1, 1);
+        for v in &mut other.verts {
+            *v += Vec3::new(12.0, 0.0, 0.0);
+        }
+        let n = pm.verts.len() as u32;
+        pm.verts.extend(other.verts.iter().copied());
+        pm.add_patch(other.patches[0].v.iter().map(|v| v + n).collect());
+        // Vertex 4 (the second quad's corner at x = 7) fuses onto vertex 1 (x = 5).
+        assert!(pm.weld_to(4, 1));
+        assert_eq!(pm.verts.len(), 7);
+        assert!(pm.patches[1].v.contains(&1));
+        assert!(!pm.weld_to(1, 1));
+    }
+
+    #[test]
+    fn patch_smooth_puts_handles_in_the_tangent_plane_and_is_idempotent() {
+        let mut pm = PatchMesh::quad_grid(30.0, 30.0, 2, 2);
+        // Lift the middle vertex: its handles stay flat until smoothed.
+        pm.verts[4].z = 6.0;
+        let all: Vec<u32> = (0..pm.verts.len() as u32).collect();
+        pm.smooth_handles(&all);
+        let once = pm.clone();
+        pm.smooth_handles(&all);
+        assert_eq!(pm, once, "a second Patch Smooth changes nothing");
+        // A corner's handles run along its edges a third of the way.
+        let e = pm.edge_index(0, 1).unwrap().0;
+        let h = if pm.edges[e].v[0] == 0 { pm.edges[e].vec[0] } else { pm.edges[e].vec[1] };
+        assert!((pm.vecs[h as usize].distance(pm.verts[0]) - pm.verts[1].distance(pm.verts[0]) / 3.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn unify_turns_patches_the_way_of_their_neighbours_and_a_closed_one_outward() {
+        let mut pm = PatchMesh::quad_grid(10.0, 10.0, 1, 2);
+        pm.flip(&[1]);
+        assert_eq!(pm.unify(), 1);
+        assert!((pm.patch_normal(0) - pm.patch_normal(1)).length() < 1e-4);
+        // A cube of six quads, all wound inward.
+        let mut cube = PatchMesh::default();
+        for z in [0.0, 1.0] {
+            for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                cube.verts.push(Vec3::new(x, y, z));
+            }
+        }
+        for f in [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]] {
+            cube.add_patch(f.to_vec());
+        }
+        cube.unify();
+        let centre = Vec3::splat(0.5);
+        for i in 0..6 {
+            let c = cube.patches[i].v.iter().map(|v| cube.verts[*v as usize]).sum::<Vec3>() / 4.0;
+            assert!(cube.patch_normal(i).dot(c - centre) > 0.0, "patch {i} faces out");
+        }
+    }
+
+    #[test]
+    fn a_coplanar_vertex_turns_its_other_handles_and_lock_handles_moves_a_corners() {
+        let pm = PatchMesh::quad_grid(30.0, 30.0, 2, 2);
+        // The middle vertex 4 has four handles; lift one.
+        let hs: Vec<usize> = pm.edges.iter().flat_map(|e| (0..2).filter(move |s| e.v[*s] == 4).map(move |s| e.vec[s] as usize)).collect();
+        assert_eq!(hs.len(), 4);
+        let nv = pm.verts.len();
+        let lift = |pm: &PatchMesh| {
+            let mut cage = pm.cage();
+            let o = pm.verts[4];
+            let d = pm.vecs[hs[0]] - o;
+            cage.vertices_mut()[nv + hs[0]].position = o + Vec3::new(d.x, d.y, d.length());
+            pm.with_cage(&cage)
+        };
+        let after = lift(&pm);
+        let o = after.verts[4];
+        let n = (after.vecs[hs[0]] - o).cross(after.vecs[hs[1]] - o).normalize();
+        for h in &hs {
+            assert!((after.vecs[*h] - o).dot(n).abs() < 1e-3, "handle {h} stays in the plane");
+            assert!(((after.vecs[*h] - o).length() - (pm.vecs[*h] - o).length()).abs() < 1e-3, "lengths kept");
+        }
+        assert!(hs[1..].iter().any(|h| after.vecs[*h] != pm.vecs[*h]), "the others turned");
+        // Corner: the others stay, unless Lock Handles is on.
+        let mut corner = pm.clone();
+        corner.corner.push(4);
+        let after = lift(&corner);
+        assert!(hs[1..].iter().all(|h| after.vecs[*h] == pm.vecs[*h]));
+        corner.lock_handles = true;
+        let after = lift(&corner);
+        let d = after.vecs[hs[0]] - pm.vecs[hs[0]];
+        assert!(hs[1..].iter().all(|h| (after.vecs[*h] - pm.vecs[*h] - d).length() < 1e-4), "all moved alike");
     }
 }

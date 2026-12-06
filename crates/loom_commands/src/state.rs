@@ -131,6 +131,22 @@ pub struct MeshPatchSettings {
     /// vectors (handles) can be picked; never both off.
     pub filter_vertices: bool,
     pub filter_vectors: bool,
+    /// Editable Patch > Weld > Target: the pixels spinner (how near the
+    /// pointer must be to the target vertex).
+    pub patch_target_pixels: f32,
+    /// Editable Patch > Tangent > Copy Length / Paste Length.
+    pub patch_tangent_length: bool,
+    /// Editable Patch > Tangent > Copy: the copied handle (its vector from its vertex).
+    #[serde(skip)]
+    pub patch_tangent: Option<[f32; 3]>,
+    /// Editable Patch > Detach > Reorient.
+    pub patch_detach_reorient: bool,
+    /// Editable Patch > Attach > Reorient.
+    pub patch_attach_reorient: bool,
+    /// Editable Patch > Create: the corners clicked so far (object, existing
+    /// vertex or world point).
+    #[serde(skip)]
+    pub patch_create: Vec<(u64, Option<u32>, [f32; 3])>,
 }
 
 impl Default for MeshPatchSettings {
@@ -156,6 +172,12 @@ impl Default for MeshPatchSettings {
             relax_keep_boundary: true,
             filter_vertices: true,
             filter_vectors: true,
+            patch_target_pixels: 4.0,
+            patch_tangent_length: false,
+            patch_tangent: None,
+            patch_detach_reorient: false,
+            patch_attach_reorient: false,
+            patch_create: Vec::new(),
         }
     }
 }
@@ -228,6 +250,17 @@ pub enum PickMode {
     SplineChamfer,
     /// Editable Poly > Extrude Along Spline: click a shape.
     ExtrudeAlongSpline,
+    /// Editable Patch > Weld > Target: drag a vertex onto another.
+    PatchWeldTarget,
+    /// Editable Patch > Bind: drag an edge-based vertex onto an edge.
+    PatchBind,
+    /// Editable Patch > Create (Patch / Element): click the new patch's corners.
+    PatchCreate,
+    /// Editable Patch > Tangent > Copy / Paste: click a handle end.
+    PatchTangentCopy,
+    PatchTangentPaste,
+    /// Editable Patch > Flip Normal Mode: click a patch to turn it over.
+    PatchFlipNormal,
     HideByHit,
     FreezeByHit,
     UnfreezeByHit,
