@@ -8,7 +8,7 @@ Displace Mesh (WSM)	WSM	out	previews material displacement maps, which are rende
 Displace NURBS (WSM)	WSM	out	NURBS (no NURBS objects in Loom)
 Hair and Fur (WSM)	WSM	out	hair (spec: never)
 LS Colors (WSM)	WSM	out	lighting analysis (render; spec: never)
-PatchDeform (WSM)	WSM	out	not in Loom yet (patches: Editable Patch, Edit Patch, Patch Grids only)
+PatchDeform (WSM)	WSM	in	
 Surface Mapper (WSM)	WSM	out	NURBS surfaces (no NURBS objects)
 SurfDeform (WSM)	WSM	out	NURBS surfaces (no NURBS objects)
 Affect Region	OSM	in	
@@ -95,13 +95,13 @@ VertexPaint	OSM	in
 Vol. Select	OSM	in	
 Wave	OSM	in	
 XForm	OSM	in	
-Attribute Holder	OSM	out	custom attributes (not in the spec)
+Attribute Holder	OSM	in	
 Cloth	OSM	out	cloth (spec: never)
 Garment Maker	OSM	out	cloth patterns (spec: never)
-Delete Patch	OSM	out	not in Loom yet (patches: Editable Patch, Edit Patch, Patch Grids only)
+Delete Patch	OSM	in	
 Edit Patch	OSM	in	
-Patch Select	OSM	out	not in Loom yet (patches: Editable Patch, Edit Patch, Patch Grids only)
-PatchDeform	OSM	out	not in Loom yet (patches: Editable Patch, Edit Patch, Patch Grids only)
+Patch Select	OSM	in	
+PatchDeform	OSM	in	
 Turn To Patch	OSM	in	
 Skin Wrap Patch	OSM	in	
 Disp Approx	OSM	out	render-time displacement approximation (spec: never render)
@@ -113,6 +113,6 @@ Particle Face Creator	OSM	out	particles (spec: never)
 Particle Skinner	OSM	out	particles (spec: never)
 Projection	OSM	in	
 Projection Holder	OSM	out	holds Projection results (render; spec: out)
-Quadify Mesh	OSM	out	quad remeshing to a target size: not in the spec's modelling list
+Quadify Mesh	OSM	in	
 Select By Channel	OSM	out	reads selections stored by the Channel Info utility, which is not in the spec
-Welder	OSM	out	welds cached cloth meshes (cloth; spec: never)
+Welder	OSM	in	
