@@ -137,7 +137,7 @@ fn parameter_collector_notes_rename_the_parameter() {
     let mut h = Harness::new();
     h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] });
     let id = *h.app.state.selection.iter().next().unwrap();
-    h.cmd(Command::AddCustomAttribute { id: Some(id.0), name: "Wiggle".into(), attr_type: Some("float".into()), value: Some(1.0), min: Some(0.0), max: Some(10.0) });
+    h.cmd(Command::AddCustomAttribute { id: Some(id.0), name: "Wiggle".into(), attr_type: Some("float".into()), value: Some(1.0), min: Some(0.0), max: Some(10.0), current_modifier: None });
     h.cmd(Command::CollectorAddParameters { params: vec![loom_commands::collector::ParamArg { id: id.0, param: "Wiggle".into() }], new_rollout: true });
     h.cmd(Command::ParameterCollector);
     h.frames(2);

@@ -115,11 +115,13 @@ struct NewAttribute {
     value: f32,
     min: f32,
     max: f32,
+    /// Add to Type: Selected Object's Current Modifier.
+    to_modifier: bool,
 }
 
 impl Default for NewAttribute {
     fn default() -> Self {
-        Self { name: "Param1".into(), kind: "float".into(), value: 0.0, min: -100.0, max: 100.0 }
+        Self { name: "Param1".into(), kind: "float".into(), value: 0.0, min: -100.0, max: 100.0, to_modifier: false }
     }
 }
 
@@ -127,6 +129,13 @@ pub fn add_custom_attributes(ctx: &egui::Context, app: &mut LoomApp, open: &mut 
     let fid = egui::Id::new("add_custom_attributes_form");
     let mut f: NewAttribute = ctx.data(|d| d.get_temp(fid)).unwrap_or_default();
     egui::Window::new("Add Parameter").open(open).resizable(false).show(ctx, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Add to Type:");
+            egui::ComboBox::from_id_salt("custom_attr_add_to").selected_text(if f.to_modifier { "Selected Object's Current Modifier" } else { "Selected Object's Base Level" }).show_ui(ui, |ui| {
+                ui.selectable_value(&mut f.to_modifier, false, "Selected Object's Base Level");
+                ui.selectable_value(&mut f.to_modifier, true, "Selected Object's Current Modifier");
+            });
+        });
         ui.horizontal(|ui| {
             ui.label("Name:");
             ui.text_edit_singleline(&mut f.name);
@@ -164,6 +173,7 @@ pub fn add_custom_attributes(ctx: &egui::Context, app: &mut LoomApp, open: &mut 
                 value: Some(f.value),
                 min: Some(f.min),
                 max: Some(f.max),
+                current_modifier: Some(f.to_modifier),
             });
         }
     });

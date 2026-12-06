@@ -1323,7 +1323,7 @@ pub const MODIFIERS_MENU: &[(&str, &[(&str, &str)])] = &[
     ]),
     ("Conversion", &[("Turn To Mesh", "Turn To Mesh"), ("Turn To Patch", "Turn To Patch"), ("Turn To Poly", "Turn To Poly")]),
     ("Animation Modifiers", &[
-        ("Flex", "Flex"), ("Linked XForm", "Linked XForm"), ("Melt", "Melt"), ("Morpher", "Morpher"), ("PatchDeform", "PatchDeform"), ("PatchDeform (WSM)", "PatchDeform (WSM)"), ("PathDeform", "PathDeform"), ("PathDeform (WSM)", "PathDeform (WSM)"),
+        ("Attribute Holder", "Attribute Holder"), ("Flex", "Flex"), ("Linked XForm", "Linked XForm"), ("Melt", "Melt"), ("Morpher", "Morpher"), ("PatchDeform", "PatchDeform"), ("PatchDeform (WSM)", "PatchDeform (WSM)"), ("PathDeform", "PathDeform"), ("PathDeform (WSM)", "PathDeform (WSM)"),
         ("Skin", "Skin"), ("Skin Morph", "Skin Morph"), ("Skin Wrap", "Skin Wrap"), ("Skin Wrap Patch", "Skin Wrap Patch"), ("Spline IK Control", "Spline IK Control"),
     ]),
     ("Cloth", &[("Welder", "Welder")]),

@@ -38,7 +38,7 @@ pub use node::{Axes3, BoneProps, ContainerInfo, CustomAttribute, DisplayProps, M
 pub use param::{Controller, Param};
 pub use scene::{Layer, ParameterWire, PointKind, Reaction, ReactionPoint, ReactionSlave, Scene, StateBlend, SceneStateRecord, XrefRecord, XrefIgnore};
 pub use material::{Map, MaterialEditorSlots, MaterialId, MaterialLibrary, StandardMaterial};
-pub use modifier::{EvalCtx, Evaluated, Modifier, ModifierSlot, StackValue, StoredSelection, UnwrapUvw};
+pub use modifier::{EvalCtx, Evaluated, HeldAttribute, Modifier, ModifierSlot, StackValue, StoredSelection, UnwrapUvw};
 pub mod change;
 pub mod undo;
 pub use change::Change;

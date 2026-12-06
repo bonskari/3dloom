@@ -90,3 +90,26 @@ fn channel_info_clear_paste_and_add_put_modifiers_on_the_stack() {
     execute(&mut s, Command::UndoSceneOperation).unwrap();
     assert_eq!(s.scene.node(id).unwrap().modifiers.len(), 1);
 }
+
+#[test]
+fn attribute_holder_needs_to_be_the_current_modifier() {
+    let mut s = AppState::new();
+    execute(&mut s, Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [10.0; 3] }).unwrap();
+    let id = sel(&s);
+    let add = |s: &mut AppState| execute(s, Command::AddCustomAttribute { id: None, name: "Amount".into(), attr_type: Some("integer".into()), value: Some(7.4), min: Some(1.0), max: Some(50.0), current_modifier: Some(true) });
+    assert!(add(&mut s).is_err(), "no Attribute Holder");
+    execute(&mut s, Command::AddModifier { name: "Attribute Holder".into() }).unwrap();
+    add(&mut s).unwrap();
+    match &s.scene.node(id).unwrap().modifiers[0].modifier {
+        Modifier::AttributeHolder { attributes } => assert_eq!(attributes["Amount"].value.get(), 7.0, "an integer, rounded"),
+        m => panic!("{m:?}"),
+    }
+    // A track named after it, for wiring and keys.
+    let tracks = loom_scene::tracks::node_tracks(s.scene.node(id).unwrap());
+    assert!(tracks.iter().any(|t| t.name == "Attribute Holder / Amount"), "{:?}", tracks.iter().map(|t| &t.name).collect::<Vec<_>>());
+    execute(&mut s, Command::SetModifierParameter { index: 0, name: "Amount".into(), value: 99.0 }).unwrap();
+    match &s.scene.node(id).unwrap().modifiers[0].modifier {
+        Modifier::AttributeHolder { attributes } => assert_eq!(attributes["Amount"].value.get(), 50.0, "kept in its range"),
+        m => panic!("{m:?}"),
+    }
+}

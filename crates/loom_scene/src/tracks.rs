@@ -310,6 +310,11 @@ fn owner_tracks(node: &Node, owner: TrackOwner, v: &Value, out: &mut Vec<TrackPa
     walk(v, &mut String::new(), &mut found);
     for (pointer, ty) in found {
         let name = match owner {
+            // An Attribute Holder's attributes go by their own names.
+            TrackOwner::Modifier(i) if matches!(node.modifiers[i].modifier, crate::modifier::Modifier::AttributeHolder { .. }) => {
+                let name = pointer.split('/').rev().nth(1).unwrap_or_default().replace("~1", "/").replace("~0", "~");
+                format!("{} / {name}", node.modifiers[i].name)
+            }
             TrackOwner::Modifier(i) => format!("{} / {}", node.modifiers[i].name, display_name(&pointer)),
             TrackOwner::Constraints => constraint_track_name(node, &pointer),
             TrackOwner::Layers => layer_track_name(node, &pointer),

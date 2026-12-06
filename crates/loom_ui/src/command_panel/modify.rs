@@ -846,6 +846,9 @@ fn modifier_rollouts(ui: &mut egui::Ui, app: &mut LoomApp, id: loom_scene::NodeI
     if matches!(modifier, Modifier::PatchSelect { .. }) {
         patch_select_parameters(ui, app, sub_level);
     }
+    if let Modifier::AttributeHolder { attributes } = &modifier {
+        held_attributes(ui, app, index, attributes);
+    }
     if let Modifier::Hsds(d) = &modifier {
         let levels = d.levels.len();
         let (edited, shown) = (d.edited_level(), d.displayed_levels());
@@ -1473,5 +1476,46 @@ fn patch_select_parameters(ui: &mut egui::Ui, app: &mut LoomApp, level: u32) {
             };
             ui.label(text);
         }
+    });
+}
+
+/// Attribute Holder > Custom Attributes: a spinner per number, a checkbox per
+/// boolean, in name order.
+fn held_attributes(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, attributes: &std::collections::BTreeMap<String, loom_scene::HeldAttribute>) {
+    if attributes.is_empty() {
+        return;
+    }
+    rollout(ui, "Custom Attributes", true, |ui| {
+        egui::Grid::new(("held_attributes", index)).num_columns(2).show(ui, |ui| {
+            for (name, a) in attributes {
+                ui.label(name.as_str());
+                let v = a.value.get();
+                let mut set = None;
+                match a.attr_type.as_str() {
+                    "boolean" => {
+                        let mut b = v != 0.0;
+                        if ui.checkbox(&mut b, "").changed() {
+                            set = Some(if b { 1.0 } else { 0.0 });
+                        }
+                    }
+                    "integer" => {
+                        let mut i = v.round() as i64;
+                        if ui.add(crate::spinner::spin(&mut i, (a.min as i64)..=(a.max as i64))).changed() {
+                            set = Some(i as f64);
+                        }
+                    }
+                    _ => {
+                        let mut x = v;
+                        if ui.add(crate::spinner::spin(&mut x, a.min..=a.max).speed(app.spinner_speed(0.05))).changed() {
+                            set = Some(x as f64);
+                        }
+                    }
+                }
+                if let Some(value) = set {
+                    let _ = app.dispatch(Command::SetModifierParameter { index: index as u32, name: name.clone(), value });
+                }
+                ui.end_row();
+            }
+        });
     });
 }

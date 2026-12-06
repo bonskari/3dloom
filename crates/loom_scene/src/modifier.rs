@@ -316,6 +316,16 @@ fn face_centroid(m: &Mesh, f: loom_mesh::FaceId) -> Vec3 {
     if pts.is_empty() { Vec3::ZERO } else { pts.iter().sum::<Vec3>() / pts.len() as f32 }
 }
 
+/// A custom attribute on an Attribute Holder: its type (`"float"`,
+/// `"integer"`, `"boolean"`), range and animatable value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeldAttribute {
+    pub attr_type: String,
+    pub min: f32,
+    pub max: f32,
+    pub value: Param<f32>,
+}
+
 /// A sub-object selection stored on a modifier, with the topology it was
 /// made on so a change below can be detected (topology dependence).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -586,6 +596,9 @@ pub enum Modifier {
         #[serde(default)]
         last: BTreeMap<u32, Vec<u32>>,
     },
+    /// Attribute Holder: an empty modifier holding custom attributes (by
+    /// name) to collect parameters in one place through wiring.
+    AttributeHolder { attributes: BTreeMap<String, HeldAttribute> },
     /// Welder: Threshold, Verts (true) or Normals, Don't Weld Sel Edges.
     Welder { threshold: Param<f32>, verts: Param<bool>, dont_weld_sel_edges: Param<bool> },
     /// Quadify Mesh: Quad Size % of the object's size.
@@ -716,7 +729,7 @@ impl Modifier {
         "Material", "Material By Element", "Melt", "Mesh Select", "MeshSmooth", "Mirror", "Morpher", "MultiRes", "Noise", "Normal", "Normalize Spline", "Optimize", "Patch Select", "PatchDeform", "Poly Select", "Preserve", "ProOptimizer", "Push", "Quadify Mesh", "Relax", "Renderable Spline", "Ripple",
         "Shell", "Skew", "Skin", "Skin Morph", "Skin Wrap", "Skin Wrap Patch", "Slice", "Smooth", "Spherify", "Spline Select", "Squeeze", "STL Check", "Stretch", "Subdivide", "Surface", "Sweep", "Symmetry", "Taper", "Tessellate", "Trim/Extend", "TurboSmooth", "Turn To Mesh", "Turn To Patch", "Turn To Poly",
         "Twist", "Unwrap UVW", "UVW Map", "UVW XForm", "VertexPaint", "Vol. Select", "Wave", "Welder", "XForm",
-        "Affect Region", "Flex", "PathDeform", "Spline IK Control", "Substitute", "Vertex Weld",
+        "Affect Region", "Attribute Holder", "Flex", "PathDeform", "Spline IK Control", "Substitute", "Vertex Weld",
         "Camera Map", "MapScaler", "UVW Mapping Add", "UVW Mapping Clear", "HSDS", "Point Cache", "Projection",
     ];
 
@@ -842,6 +855,7 @@ impl Modifier {
             "Turn To Patch" => Modifier::TurnToPatch { quads: Param::new(true) },
             "Patch Select" => Modifier::PatchSelect { selection: StoredSelection::default(), input: crate::node::PatchObject::from_patch(Default::default()), last: BTreeMap::new() },
             "Delete Patch" => Modifier::DeletePatch,
+            "Attribute Holder" => Modifier::AttributeHolder { attributes: BTreeMap::new() },
             "Welder" => Modifier::Welder { threshold: f(0.1), verts: Param::new(false), dont_weld_sel_edges: Param::new(true) },
             "Quadify Mesh" => Modifier::QuadifyMesh { quad_size: f(4.0) },
             "PatchDeform" => Modifier::PatchDeform(Box::default()),
@@ -941,6 +955,7 @@ impl Modifier {
             Modifier::PatchSelect { .. } => "Patch Select",
             Modifier::DeletePatch => "Delete Patch",
             Modifier::Welder { .. } => "Welder",
+            Modifier::AttributeHolder { .. } => "Attribute Holder",
             Modifier::QuadifyMesh { .. } => "Quadify Mesh",
             Modifier::PatchDeform(d) => if d.world { "PatchDeform (WSM)" } else { "PatchDeform" },
             Modifier::Material { .. } => "Material",
@@ -1432,6 +1447,8 @@ impl Modifier {
             Modifier::Surface { threshold, flip, remove_interior, steps } => vec![("Threshold", Float(*threshold)), ("Flip Normals", Bool(*flip)), ("Remove Interior Patches", Bool(*remove_interior)), ("Steps", Int(*steps))],
             Modifier::BevelProfile { cap_start, cap_end, .. } => vec![("Cap Start", Bool(*cap_start)), ("Cap End", Bool(*cap_end))],
             Modifier::AffectRegion(d) => vec![("Falloff", Float(d.falloff.get())), ("Pinch", Float(d.pinch.get())), ("Bubble", Float(d.bubble.get())), ("Ignore Back Facing", Bool(d.ignore_back_facing.get()))],
+            // Its attributes have the user's names: the Custom Attributes rollout shows them.
+            Modifier::AttributeHolder { .. } => Vec::new(),
             Modifier::Welder { threshold, verts, dont_weld_sel_edges } => vec![("Threshold", Float(threshold.get())), ("Weld", Int(if verts.get() { 0 } else { 1 })), ("Don't Weld Sel Edges", Bool(dont_weld_sel_edges.get()))],
             Modifier::QuadifyMesh { quad_size } => vec![("Quad Size %", Float(quad_size.get()))],
             Modifier::PatchDeform(d) => vec![
@@ -1632,6 +1649,11 @@ impl Modifier {
             (Modifier::AffectRegion(d), "Pinch") => d.pinch.set(v),
             (Modifier::AffectRegion(d), "Bubble") => d.bubble.set(v),
             (Modifier::AffectRegion(d), "Ignore Back Facing") => d.ignore_back_facing.set(b),
+            (Modifier::AttributeHolder { attributes }, n) if attributes.contains_key(n) => {
+                let a = attributes.get_mut(n).unwrap();
+                let x = if a.attr_type == "boolean" { if b { 1.0 } else { 0.0 } } else { v.clamp(a.min.min(a.max), a.max.max(a.min)) };
+                a.value.set(if a.attr_type == "integer" { x.round() } else { x });
+            }
             (Modifier::Welder { threshold, .. }, "Threshold") => threshold.set(v.max(0.0)),
             (Modifier::Welder { verts, .. }, "Weld") => verts.set(u == 0),
             (Modifier::Welder { dont_weld_sel_edges, .. }, "Don't Weld Sel Edges") => dont_weld_sel_edges.set(b),
@@ -2301,6 +2323,7 @@ impl Modifier {
                 patch_selection_to_mesh(&mut v);
                 Ok(v)
             }
+            Modifier::AttributeHolder { .. } => Ok(v),
             Modifier::Welder { threshold, verts, dont_weld_sel_edges } => crate::welder_quadify::welder(threshold.get(), verts.get(), dont_weld_sel_edges.get(), v),
             Modifier::QuadifyMesh { quad_size } => crate::welder_quadify::quadify(quad_size.get(), v),
             Modifier::DeletePatch => {

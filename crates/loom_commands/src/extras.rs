@@ -635,7 +635,10 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             state.parameter_collector_open = true;
             Ok(json!({ "open": true }))
         }
-        C::AddCustomAttribute { id, name, attr_type, value, min, max } => {
+        C::AddCustomAttribute { id, name, attr_type, value, min, max, current_modifier: Some(true) } => {
+            add_holder_attribute(state, id.map(NodeId), name, attr_type.unwrap_or_else(|| "float".into()), value.unwrap_or(0.0), min.unwrap_or(-100.0), max.unwrap_or(100.0))
+        }
+        C::AddCustomAttribute { id, name, attr_type, value, min, max, .. } => {
             add_custom_attribute(state, id.map(NodeId), name, attr_type.unwrap_or_else(|| "float".into()), value.unwrap_or(0.0), min.unwrap_or(-100.0), max.unwrap_or(100.0))
         }
         C::SetCustomAttribute { id, name, value } => set_custom_attribute(state, NodeId(id), &name, value),
@@ -1321,6 +1324,42 @@ fn add_custom_attribute(
     }
     commit(state, "Add Custom Attribute", Change::Group(changes))?;
     Ok(json!({ "added": name, "nodes": ids.len() }))
+}
+
+/// Add to Type: Selected Object's Current Modifier: the attribute goes on
+/// the current stack entry, which must be an Attribute Holder.
+fn add_holder_attribute(state: &mut AppState, id: Option<NodeId>, name: String, attr_type: String, value: f32, min: f32, max: f32) -> Result<Value, String> {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err("custom attribute needs a name".into());
+    }
+    let ids: Vec<NodeId> = match id {
+        Some(n) => vec![n],
+        None => state.selection.iter().copied().collect(),
+    };
+    if ids.is_empty() {
+        return Err("select an object to add a custom attribute".into());
+    }
+    let (lo, hi) = (min.min(max), min.max(max));
+    let attr_type = attr_type.to_ascii_lowercase();
+    let mut changes = Vec::new();
+    for nid in &ids {
+        let node = state.scene.node(*nid).ok_or_else(|| missing(*nid))?;
+        let a = node.active_entry.filter(|a| matches!(node.modifiers.get(*a).map(|s| &s.modifier), Some(loom_scene::Modifier::AttributeHolder { .. })));
+        let Some(a) = a else { return Err(format!("{}: make an Attribute Holder the current modifier first", node.name)) };
+        let mut stack = node.modifiers.clone();
+        if let loom_scene::Modifier::AttributeHolder { attributes } = &mut stack[a].modifier {
+            let v = match attr_type.as_str() {
+                "boolean" => if value != 0.0 { 1.0 } else { 0.0 },
+                "integer" => value.round().clamp(lo, hi),
+                _ => value.clamp(lo, hi),
+            };
+            attributes.insert(name.clone(), loom_scene::HeldAttribute { attr_type: attr_type.clone(), min: lo, max: hi, value: Param::new(v) });
+        }
+        changes.push(Change::SetStack { id: *nid, before: node.modifiers.clone(), after: stack });
+    }
+    commit(state, "Add Custom Attribute", Change::Group(changes))?;
+    Ok(json!({ "added": name, "nodes": ids.len(), "modifier": true }))
 }
 
 fn set_custom_attribute(state: &mut AppState, id: NodeId, name: &str, value: f32) -> Result<Value, String> {
