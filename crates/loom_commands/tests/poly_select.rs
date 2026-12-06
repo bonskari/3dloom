@@ -140,9 +140,9 @@ fn editable_poly_chords_only_with_a_poly_selected() {
     assert_eq!(s.selection_mode, SelectionMode::Vertex);
     execute(&mut s, Command::Hotkey { chord: "1".into() }).unwrap();
     assert_eq!(s.selection_mode, SelectionMode::Object, "the same level key again returns to the top level");
-    // Keyboard Shortcut Override off: only Main UI.
+    // Keyboard Shortcut Override off: only Main UI (its Sub-Object Level 1 on "1").
     execute(&mut s, Command::KeyboardShortcutOverrideToggle).unwrap();
-    assert_eq!(s.hotkey(loom_commands::parse_chord("1").unwrap()), None);
+    assert_eq!(s.hotkey(loom_commands::parse_chord("1").unwrap()), Some("Sub-Object Level 1"));
 }
 
 #[test]
