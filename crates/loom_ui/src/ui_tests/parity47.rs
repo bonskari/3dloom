@@ -249,6 +249,8 @@ fn patch_surface_properties_groups_flip_mode_and_unify() {
     h.click(at(&h, id, Vec3::new(-7.0, -7.0, 0.0)));
     assert_eq!(h.sub_count(), 1);
     let picked = loom_commands::patch_edit::selected_lattice_ids(&h.app.state, id)[0] as usize;
+    // Close the Geometry rollout so Surface Properties below it is in view.
+    h.click_widget("Geometry");
     h.click_widget("17");
     assert_eq!(lattice(&h, id).patches[picked].smoothing_groups, 1 | 1 << 16);
     h.click_widget("Clear All");
