@@ -319,8 +319,9 @@ fn patch_vertex_types_from_the_quad_menu_and_lock_handles() {
     assert!(hs[1..].iter().any(|k| after.vecs[*k] != pm.vecs[*k]), "Coplanar: the others turn");
     h.cmd(Command::UndoSceneOperation);
     // Right-click the middle vertex, Corner.
-    h.click(at(&h, id, pm.verts[4]));
-    right_click(&mut h, at(&h, id, pm.verts[4]));
+    let mid = at(&h, id, pm.verts[4]);
+    h.click(mid);
+    right_click(&mut h, mid);
     assert!(h.app.quad_menu.is_some());
     let r = h.text_rects("Corner");
     h.click(r[0].center());
