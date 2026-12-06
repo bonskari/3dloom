@@ -79,7 +79,7 @@ pub fn vol_select(d: &VolSelectData, mut v: StackValue, ctx: &EvalCtx<'_>) -> Re
     let face_hit = |f: usize| -> bool {
         let face = &m.faces()[f];
         match d.select_by {
-            1 => face.material_id as u32 == d.material_id,
+            1 => face.material_id as u32 + 1 == d.material_id,
             2 => face.smoothing_groups & (1u32 << (d.smoothing_group.clamp(1, 32) - 1)) != 0,
             _ => {
                 let vs = m.face_vertex_ids(FaceId(f as u32)).unwrap_or_default();

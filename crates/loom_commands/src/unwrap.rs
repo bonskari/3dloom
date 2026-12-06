@@ -607,7 +607,7 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             let faces: Vec<u32> = (0..e.input.face_count())
                 .filter(|f| {
                     let face = &e.input.faces()[*f];
-                    if matches!(cmd, C::SelectByMaterialIdUnwrap) { face.material_id as u32 == e.data.select_matid.get() } else { face.smoothing_groups & (1 << (e.data.select_sg.get().clamp(1, 32) - 1)) != 0 }
+                    if matches!(cmd, C::SelectByMaterialIdUnwrap) { face.material_id as u32 + 1 == e.data.select_matid.get() } else { face.smoothing_groups & (1 << (e.data.select_sg.get().clamp(1, 32) - 1)) != 0 }
                 })
                 .map(|f| f as u32)
                 .collect();

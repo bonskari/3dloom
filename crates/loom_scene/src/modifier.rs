@@ -2445,17 +2445,17 @@ impl Modifier {
                 v.mesh = mesh;
                 if override_outer.get() {
                     for f in 0..outer_faces {
-                        v.mesh.faces_mut()[f].material_id = outer_id.get() as u16;
+                        v.mesh.faces_mut()[f].material_id = outer_id.get().saturating_sub(1) as u16;
                     }
                 }
                 if override_inner.get() {
                     for f in &inner_faces {
-                        v.mesh.faces_mut()[f.0 as usize].material_id = inner_id.get() as u16;
+                        v.mesh.faces_mut()[f.0 as usize].material_id = inner_id.get().saturating_sub(1) as u16;
                     }
                 }
                 if override_edge.get() {
                     for f in &rim {
-                        v.mesh.faces_mut()[f.0 as usize].material_id = edge_id.get() as u16;
+                        v.mesh.faces_mut()[f.0 as usize].material_id = edge_id.get().saturating_sub(1) as u16;
                     }
                 }
                 if auto_smooth.get() {
@@ -2587,12 +2587,12 @@ impl Modifier {
             }
             Modifier::Material { id } => {
                 for f in selected_faces(&v) {
-                    v.mesh.faces_mut()[f.0 as usize].material_id = id.get() as u16;
+                    v.mesh.faces_mut()[f.0 as usize].material_id = id.get().saturating_sub(1) as u16;
                 }
                 Ok(v)
             }
             Modifier::MaterialByElement { random, id_count, seed } => {
-                let ids: Vec<u16> = (1..=id_count.get().max(1) as u16).collect();
+                let ids: Vec<u16> = (0..id_count.get().max(1) as u16).collect();
                 loom_mesh::mesh_mods::material_by_element(&mut v.mesh, &ids, random.get(), seed.get());
                 Ok(v)
             }
