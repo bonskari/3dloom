@@ -127,11 +127,12 @@ fn editable_poly_chords_only_with_a_poly_selected() {
     let km = Keymap::editable_poly();
     assert_eq!(km.lookup(loom_commands::parse_chord("Shift+Ctrl+E").unwrap()), Some("Connect"));
     assert_eq!(km.lookup(loom_commands::parse_chord("1").unwrap()), Some("Vertex Level"));
-    // Nothing selected: Main UI only.
-    assert_eq!(s.hotkey(loom_commands::parse_chord("1").unwrap()), None);
+    // Nothing selected: Main UI only (its Sub-Object Level 1 on "1", as the 2015 keyboard chart binds it).
+    assert_eq!(s.hotkey(loom_commands::parse_chord("1").unwrap()), Some("Sub-Object Level 1"));
     assert_eq!(s.hotkey(loom_commands::parse_chord("Ctrl+Z").unwrap()), Some("Undo Scene Operation"));
     execute(&mut s, Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [0.0; 3], size: [1.0; 3] }).unwrap();
-    assert_eq!(s.hotkey(loom_commands::parse_chord("1").unwrap()), None, "a primitive has no sub-object levels");
+    assert_eq!(s.hotkey(loom_commands::parse_chord("1").unwrap()), Some("Sub-Object Level 1"), "the Main UI key, not the Editable Poly one");
+    assert!(execute(&mut s, Command::Hotkey { chord: "1".into() }).is_err(), "a primitive has no sub-object levels");
     execute(&mut s, Command::ConvertToEditablePoly).unwrap();
     assert_eq!(s.hotkey(loom_commands::parse_chord("1").unwrap()), Some("Vertex Level"));
     assert_eq!(s.hotkey(loom_commands::parse_chord("Ctrl+Z").unwrap()), Some("Undo Scene Operation"));
