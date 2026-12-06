@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 pub fn handles(c: &Command) -> bool {
     use Command as C;
-    matches!(c, C::PatchAddTri | C::PatchAddQuad | C::PatchWeld | C::PatchDelete | C::PatchExtrude { .. } | C::PatchRelax | C::PatchFlipNormals)
+    matches!(c, C::PatchAddTri | C::PatchAddQuad | C::PatchWeld | C::PatchDelete | C::PatchExtrude { .. } | C::PatchRelax | C::PatchFlipNormals | C::PatchSelectOpenEdges | C::PatchGetSelection { .. } | C::PatchSelectById { .. })
 }
 
 pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
@@ -70,6 +70,53 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             pm.flip(&sel.patches);
             Ok(())
         }),
+        C::PatchSelectOpenEdges => {
+            if patch_level(state) != 3 {
+                return Err("Select Open Edges: go to the Edge level".into());
+            }
+            add_to_selection(state, |pm, _| (3, pm.open_edges().into_iter().map(|e| e as u32).collect()))
+        }
+        C::PatchGetSelection { from } => {
+            let to = patch_level(state);
+            if !matches!(from, 1 | 3 | 4) || to == 0 || to == from {
+                return Err("Get Selection: go to another sub-object level than the one taken from".into());
+            }
+            let ids: Vec<NodeId> = state.selection.iter().copied().collect();
+            for id in ids {
+                let Some(n) = state.scene.node(id) else { continue };
+                let Some(a) = n.editing_patch_entry() else { continue };
+                let loom_scene::Modifier::PatchSelect { last, input, .. } = &n.modifiers[a].modifier else { continue };
+                let src = last.get(&from).cloned().unwrap_or_default();
+                let pm = input.patch.clone();
+                let got = contained(&pm, from, &src, to);
+                for sub in cage_ids(&pm, to, &got) {
+                    state.sub_selection.insert(id, sub);
+                }
+            }
+            Ok(selection_json(state))
+        }
+        C::PatchSelectById { id: mat, op } => {
+            if !matches!(patch_level(state), 4 | 5) {
+                return Err("Select by Material ID: go to the Patch or Element level".into());
+            }
+            let level = patch_level(state);
+            if op == SelectOp::Replace {
+                state.sub_selection.clear();
+            }
+            let ids: Vec<NodeId> = state.selection.iter().copied().collect();
+            for id in ids {
+                let Some(pm) = state.scene.node(id).and_then(|n| n.edit_patch()).map(|o| o.patch.clone()) else { continue };
+                let hits: Vec<u32> = pm.patches.iter().enumerate().filter(|(_, p)| p.material_id as u32 == mat).map(|(i, _)| i as u32).collect();
+                for sub in cage_ids(&pm, level, &hits) {
+                    if op == SelectOp::Subtract {
+                        state.sub_selection.remove(id, sub);
+                    } else {
+                        state.sub_selection.insert(id, sub);
+                    }
+                }
+            }
+            Ok(selection_json(state))
+        }
         other => Err(format!("not an Editable Patch command: {}", other.name())),
     }
 }
@@ -122,6 +169,9 @@ pub(crate) fn replace_patch_change(node: &Node, patch: PatchObject) -> Change {
 }
 
 fn edit(state: &mut AppState, label: &str, mut f: impl FnMut(&mut PatchMesh, &PatchSel) -> Result<(), String>) -> Result<Value, String> {
+    if state.selection.iter().any(|id| state.scene.node(*id).is_some_and(|n| n.patch_select_active())) {
+        return Err(format!("{label}: Patch Select only selects; use Edit Patch to change the patch"));
+    }
     let ids: Vec<NodeId> = state.selection.iter().copied().filter(|id| state.scene.node(*id).is_some_and(|n| n.edit_patch().is_some())).collect();
     if ids.is_empty() {
         return Err(format!("{label}: select an Editable Patch"));
@@ -143,24 +193,7 @@ fn edit(state: &mut AppState, label: &str, mut f: impl FnMut(&mut PatchMesh, &Pa
 /// Delete at a patch level: the patches of the selected vertices, edges or patches.
 pub fn delete_selection(state: &mut AppState) -> Result<Value, String> {
     let r = edit(state, "Delete", |pm, sel| {
-        let mut del: BTreeSet<usize> = sel.patches.iter().copied().collect();
-        for e in &sel.edges {
-            let [a, b] = pm.edges[*e].v;
-            for (i, p) in pm.patches.iter().enumerate() {
-                let n = p.v.len();
-                if (0..n).any(|k| (p.v[k], p.v[(k + 1) % n]) == (a, b) || (p.v[k], p.v[(k + 1) % n]) == (b, a)) {
-                    del.insert(i);
-                }
-            }
-        }
-        if !sel.verts.is_empty() {
-            let vs: BTreeSet<u32> = sel.verts.iter().copied().collect();
-            for (i, p) in pm.patches.iter().enumerate() {
-                if p.v.iter().any(|v| vs.contains(v)) {
-                    del.insert(i);
-                }
-            }
-        }
+        let del = pm.patches_of_selection(&sel.verts, &sel.edges, &sel.patches);
         if del.is_empty() {
             return Err("select sub-objects to delete".into());
         }
@@ -200,4 +233,195 @@ pub fn select_sub(state: &mut AppState, node: NodeId, ids: &[u32], op: SelectOp)
         }
     }
     Ok(selection_json(state))
+}
+
+/// The patch lattice flowing into stack entry `at` of `id` (its View Steps
+/// kept), for Patch Select to pick on; empty when no patch flows in.
+pub fn input_lattice(state: &AppState, id: NodeId, at: usize) -> PatchObject {
+    let (patch, steps) = match at.checked_sub(1) {
+        Some(prev) => {
+            let e = state.scene.evaluated(id, Some(prev));
+            (e.value.patch.clone(), e.value.patch_steps)
+        }
+        None => state.scene.node(id).map(|n| (n.object.patch_mesh(), n.object.patch_steps())).unwrap_or_default(),
+    };
+    let mut obj = PatchObject::from_patch(patch.unwrap_or_default());
+    if let Some((s, interior)) = steps {
+        obj.steps.set(s);
+        obj.show_interior = interior;
+    }
+    obj
+}
+
+/// A sub-object selection as lattice indices at a patch level (1 Vertex,
+/// 2 Handle, 3 Edge, 4 Patch, 5 Element), from the picked cage ids.
+fn lattice_ids(pm: &PatchMesh, level: u32, raw: &[u32]) -> Vec<u32> {
+    let nv = pm.verts.len() as u32;
+    match level {
+        1 => raw.iter().copied().filter(|v| *v < nv).collect(),
+        2 => raw.iter().filter(|v| **v >= nv).map(|v| v - nv).filter(|h| (*h as usize) < pm.vecs.len()).collect(),
+        3 => {
+            let cage = pm.cage();
+            let mut out: Vec<u32> = raw.iter().filter_map(|e| cage.edge_vertices(HalfEdgeId(*e))).filter_map(|(a, b)| pm.edge_index(a.0, b.0)).map(|(i, _)| i as u32).collect();
+            out.sort_unstable();
+            out.dedup();
+            out
+        }
+        4 | 5 => raw.iter().copied().filter(|p| (*p as usize) < pm.patches.len()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The picked cage ids of a lattice selection (the reverse of `lattice_ids`).
+fn cage_ids(pm: &PatchMesh, level: u32, ids: &[u32]) -> Vec<SubObjectId> {
+    let nv = pm.verts.len() as u32;
+    match level {
+        1 => ids.iter().map(|v| SubObjectId::Vertex(VertexId(*v))).collect(),
+        2 => ids.iter().map(|h| SubObjectId::Vertex(VertexId(nv + h))).collect(),
+        3 => {
+            let cage = pm.cage();
+            ids.iter()
+                .filter_map(|e| pm.edges.get(*e as usize))
+                .filter_map(|e| loom_mesh::topo_ops::edge_between(&cage, VertexId(e.v[0]), VertexId(e.v[1])))
+                .filter_map(|h| cage.canonical_edge_id(h))
+                .map(SubObjectId::Edge)
+                .collect()
+        }
+        4 | 5 => ids.iter().map(|p| SubObjectId::Face(FaceId(*p))).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Entering a Patch Select level: the lattice flowing in is taken again
+/// and the selection stored at that level is picked again.
+pub fn enter_patch_select_level(state: &mut AppState, id: NodeId, index: usize, level: u32) {
+    let input = input_lattice(state, id, index);
+    let stored = match state.scene.node_mut(id).map(|n| &mut n.modifiers[index].modifier) {
+        Some(loom_scene::Modifier::PatchSelect { selection, input: snap, .. }) => {
+            *snap = input.clone();
+            (selection.level == level && selection.vertices == input.patch.verts.len() && selection.faces == input.patch.patches.len()).then(|| selection.ids.clone())
+        }
+        _ => return,
+    };
+    for sub in cage_ids(&input.patch, level, &stored.unwrap_or_default()) {
+        state.sub_selection.insert(id, sub);
+    }
+}
+
+/// The patch level the selection mode is at (handles at the Vertex mode).
+fn patch_level(state: &AppState) -> u32 {
+    match state.selection_mode {
+        SelectionMode::Object => 0,
+        SelectionMode::Vertex if state.mesh_patch.handle_level => 2,
+        SelectionMode::Vertex => 1,
+        SelectionMode::Edge | SelectionMode::Border => 3,
+        SelectionMode::Face => 4,
+        SelectionMode::Element => 5,
+    }
+}
+
+/// After every command, for a node whose patch levels are live (Editable
+/// Patch, an active Edit Patch or Patch Select): the selection at a level is
+/// passed up the stack (Editable / Edit Patch) or stored (Patch Select).
+/// Returns false for any other node.
+pub fn sync_patch_selection(state: &mut AppState, id: NodeId, raw: &[u32]) -> bool {
+    let Some(node) = state.scene.node(id) else { return false };
+    if node.active_entry.is_some() && node.editing_patch_entry().is_none() {
+        return false;
+    }
+    let Some(obj) = node.edit_patch() else { return false };
+    let level = patch_level(state);
+    let ids = lattice_ids(&obj.patch, level, raw);
+    match node.editing_patch_entry() {
+        Some(a) => {
+            if let loom_scene::Modifier::PatchSelect { selection, input, .. } = &node.modifiers[a].modifier {
+                // Leaving to the top level keeps what Patch Select stored.
+                let sub = node.modifiers[a].sub_level;
+                if sub == 0 || level == 0 {
+                    return true;
+                }
+                let wanted = loom_scene::StoredSelection { level: sub, ids: ids.clone(), vertices: input.patch.verts.len(), faces: input.patch.patches.len() };
+                if *selection != wanted {
+                    if let Some(loom_scene::Modifier::PatchSelect { selection, last, .. }) = state.scene.node_mut(id).map(|n| &mut n.modifiers[a].modifier) {
+                        *selection = wanted;
+                        last.insert(sub, ids);
+                    }
+                    state.mesh_dirty = true;
+                }
+                return true;
+            }
+            let wanted = (level > 0).then_some((level, ids));
+            if obj.passes_up != wanted {
+                if let Some(p) = state.scene.node_mut(id).and_then(|n| n.modifiers[a].modifier.edit_patch_mut()) {
+                    p.passes_up = wanted;
+                }
+                state.mesh_dirty = true;
+            }
+        }
+        None => {
+            // Only worth passing when something above uses it.
+            let wanted = (level > 0 && !node.modifiers.is_empty()).then_some((level, ids));
+            if obj.passes_up != wanted {
+                if let Some(p) = state.scene.node_mut(id).and_then(|n| n.object.patch_mut()) {
+                    p.passes_up = wanted;
+                }
+                state.mesh_dirty = true;
+            }
+        }
+    }
+    true
+}
+
+/// Adds lattice sub-objects (level, ids) to the sub-object selection of each
+/// selected node with patch levels.
+fn add_to_selection(state: &mut AppState, f: impl Fn(&PatchMesh, NodeId) -> (u32, Vec<u32>)) -> Result<Value, String> {
+    let ids: Vec<NodeId> = state.selection.iter().copied().collect();
+    for id in ids {
+        let Some(pm) = state.scene.node(id).and_then(|n| n.edit_patch()).map(|o| o.patch.clone()) else { continue };
+        let (level, got) = f(&pm, id);
+        for sub in cage_ids(&pm, level, &got) {
+            state.sub_selection.insert(id, sub);
+        }
+    }
+    Ok(selection_json(state))
+}
+
+/// Get from Other Levels: the sub-objects at level `to` that contain (or,
+/// for vertices and edges, belong to) the selection `src` at level `from`.
+fn contained(pm: &PatchMesh, from: u32, src: &[u32], to: u32) -> Vec<u32> {
+    let verts: BTreeSet<u32> = match from {
+        1 => src.iter().copied().collect(),
+        3 => src.iter().filter_map(|e| pm.edges.get(*e as usize)).flat_map(|e| e.v).collect(),
+        _ => src.iter().filter_map(|p| pm.patches.get(*p as usize)).flat_map(|p| p.v.clone()).collect(),
+    };
+    let src_edges: BTreeSet<usize> = match from {
+        3 => src.iter().map(|e| *e as usize).collect(),
+        4 => src.iter().filter_map(|p| pm.patches.get(*p as usize)).flat_map(|p| (0..p.v.len()).filter_map(|k| pm.edge_index(p.v[k], p.v[(k + 1) % p.v.len()]).map(|x| x.0)).collect::<Vec<_>>()).collect(),
+        _ => BTreeSet::new(),
+    };
+    match to {
+        1 => verts.into_iter().collect(),
+        3 if from == 1 => pm.edges.iter().enumerate().filter(|(_, e)| e.v.iter().any(|v| verts.contains(v))).map(|(i, _)| i as u32).collect(),
+        3 => src_edges.into_iter().map(|e| e as u32).collect(),
+        4 | 5 => {
+            let mut out: BTreeSet<u32> = BTreeSet::new();
+            for (i, p) in pm.patches.iter().enumerate() {
+                let n = p.v.len();
+                let hit = match from {
+                    1 => p.v.iter().any(|v| verts.contains(v)),
+                    3 => (0..n).any(|k| pm.edge_index(p.v[k], p.v[(k + 1) % n]).is_some_and(|x| src_edges.contains(&x.0))),
+                    _ => src.contains(&(i as u32)),
+                };
+                if hit {
+                    if to == 5 {
+                        out.extend(pm.element_of(i).into_iter().map(|q| q as u32));
+                    } else {
+                        out.insert(i as u32);
+                    }
+                }
+            }
+            out.into_iter().collect()
+        }
+        _ => Vec::new(),
+    }
 }

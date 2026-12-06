@@ -245,16 +245,22 @@ pub struct PatchObject {
     /// Surface > Show Interior Edges.
     #[serde(default)]
     pub show_interior: bool,
+    /// The sub-object selection passed up the stack at a sub-object level:
+    /// (level 1 Vertex, 2 Handle, 3 Edge, 4 Patch, 5 Element; lattice
+    /// vertex, handle, edge or patch indices).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passes_up: Option<(u32, Vec<u32>)>,
 }
 
 impl PatchObject {
     pub fn from_patch(patch: loom_mesh::patch::PatchMesh) -> Self {
-        Self { patch, steps: Param::new(5), show_interior: false }
+        Self { patch, steps: Param::new(5), show_interior: false, passes_up: None }
     }
 
-    /// The same settings with a new lattice (every patch edit goes through here).
+    /// The same settings with a new lattice (every patch edit goes through
+    /// here); the selection passed up is set again by the next sync.
     pub fn with_patch(&self, patch: loom_mesh::patch::PatchMesh) -> Self {
-        Self { patch, steps: self.steps.clone(), show_interior: self.show_interior }
+        Self { patch, steps: self.steps.clone(), show_interior: self.show_interior, passes_up: None }
     }
 
     /// The tessellated surface the viewports show.
@@ -2830,10 +2836,17 @@ impl Node {
         }
     }
 
-    /// The stack entry being edited as an Edit Patch, when the active entry is one.
+    /// The stack entry being edited as an Edit Patch, when the active entry
+    /// is one; a Patch Select entry too, whose levels pick on the lattice
+    /// flowing in but never change it.
     pub fn editing_patch_entry(&self) -> Option<usize> {
         let a = self.active_entry?;
-        matches!(self.modifiers.get(a)?.modifier, crate::modifier::Modifier::EditPatch { .. }).then_some(a)
+        matches!(self.modifiers.get(a)?.modifier, crate::modifier::Modifier::EditPatch { .. } | crate::modifier::Modifier::PatchSelect { .. }).then_some(a)
+    }
+
+    /// The active entry is a Patch Select (selection only: no edits, no transforms).
+    pub fn patch_select_active(&self) -> bool {
+        self.active_entry.and_then(|a| self.modifiers.get(a)).is_some_and(|m| matches!(m.modifier, crate::modifier::Modifier::PatchSelect { .. }))
     }
 
     /// The Editable Patch the user edits: the active Edit Patch entry's, else the base object's.

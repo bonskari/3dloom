@@ -422,7 +422,7 @@ pub fn modifier_level(modifier: &Modifier, level: u32) -> Option<(SelectionMode,
     let pick = |table: &[(&str, SelectionMode); 5]| table.get(level.checked_sub(1)? as usize).map(|(_, m)| *m);
     match modifier {
         Modifier::EditMesh { .. } => Some((if level == 0 { SelectionMode::Object } else { pick(&MESH_LEVELS)? }, level == 4, false)),
-        Modifier::EditPatch { .. } => Some((if level == 0 { SelectionMode::Object } else { pick(&PATCH_LEVELS)? }, false, level == 2)),
+        Modifier::EditPatch { .. } | Modifier::PatchSelect { .. } => Some((if level == 0 { SelectionMode::Object } else { pick(&PATCH_LEVELS)? }, false, level == 2)),
         _ => None,
     }
 }

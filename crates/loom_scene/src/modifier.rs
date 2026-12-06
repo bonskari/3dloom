@@ -67,6 +67,10 @@ pub struct StackValue {
     /// The patch's tessellation (View Steps, Show Interior Edges), for a
     /// modifier that moves the lattice and tessellates it again (Skin).
     pub patch_steps: Option<(u32, bool)>,
+    /// A patch sub-object selection flowing up (Patch Select, Editable /
+    /// Edit Patch): level 1 Vertex, 2 Handle, 3 Edge, 4 Patch, 5 Element
+    /// with lattice vertex, handle, edge or patch indices.
+    pub patch_selection: Option<(u32, Vec<u32>)>,
 }
 
 /// The Unwrap UVW modifier's data: the edited copy of its channel, the
@@ -568,6 +572,21 @@ pub enum Modifier {
     /// patches with Quads to Quad Patches on, else triangles), passed up as
     /// a patch object.
     TurnToPatch { quads: Param<bool> },
+    /// Patch Select: passes a stored patch sub-object selection up the
+    /// stack (`selection.ids` are lattice indices at `selection.level`;
+    /// `vertices` / `faces` the input lattice's vertex and patch counts).
+    /// `input` is the lattice flowing in, picked on at its levels.
+    /// `last`: the last selection made at each level (Get from Other Levels).
+    PatchSelect {
+        selection: StoredSelection,
+        input: crate::node::PatchObject,
+        #[serde(default)]
+        last: BTreeMap<u32, Vec<u32>>,
+    },
+    /// Delete Patch: deletes the patches of the selection flowing in.
+    DeletePatch,
+    /// PatchDeform and PatchDeform (WSM) (`world`).
+    PatchDeform(Box<crate::deform9::PatchDeformData>),
     TurnToMesh,
     Material { id: Param<u32> },
     MaterialByElement { random: Param<bool>, id_count: Param<u32>, seed: Param<u32> },
@@ -686,8 +705,8 @@ impl Modifier {
     /// The Modifier List (object-space modifiers), in list order; grows
     /// with every task of phase 3.
     pub const LIST: &'static [&'static str] = &[
-        "Bend", "Bevel", "Bevel Profile", "Cap Holes", "CrossSection", "Delete Spline", "DeleteMesh", "Displace", "Edit Mesh", "Edit Normals", "Edit Patch", "Edit Poly", "Edit Spline", "Extrude", "Face Extrude", "Fillet/Chamfer", "FFD 2x2x2", "FFD 3x3x3", "FFD 4x4x4", "FFD(box)", "FFD(cyl)", "Lathe", "Lattice", "Linked XForm",
-        "Material", "Material By Element", "Melt", "Mesh Select", "MeshSmooth", "Mirror", "Morpher", "MultiRes", "Noise", "Normal", "Normalize Spline", "Optimize", "Poly Select", "Preserve", "ProOptimizer", "Push", "Relax", "Renderable Spline", "Ripple",
+        "Bend", "Bevel", "Bevel Profile", "Cap Holes", "CrossSection", "Delete Patch", "Delete Spline", "DeleteMesh", "Displace", "Edit Mesh", "Edit Normals", "Edit Patch", "Edit Poly", "Edit Spline", "Extrude", "Face Extrude", "Fillet/Chamfer", "FFD 2x2x2", "FFD 3x3x3", "FFD 4x4x4", "FFD(box)", "FFD(cyl)", "Lathe", "Lattice", "Linked XForm",
+        "Material", "Material By Element", "Melt", "Mesh Select", "MeshSmooth", "Mirror", "Morpher", "MultiRes", "Noise", "Normal", "Normalize Spline", "Optimize", "Patch Select", "PatchDeform", "Poly Select", "Preserve", "ProOptimizer", "Push", "Relax", "Renderable Spline", "Ripple",
         "Shell", "Skew", "Skin", "Skin Morph", "Skin Wrap", "Skin Wrap Patch", "Slice", "Smooth", "Spherify", "Spline Select", "Squeeze", "STL Check", "Stretch", "Subdivide", "Surface", "Sweep", "Symmetry", "Taper", "Tessellate", "Trim/Extend", "TurboSmooth", "Turn To Mesh", "Turn To Patch", "Turn To Poly",
         "Twist", "Unwrap UVW", "UVW Map", "UVW XForm", "VertexPaint", "Vol. Select", "Wave", "XForm",
         "Affect Region", "Flex", "PathDeform", "Spline IK Control", "Substitute", "Vertex Weld",
@@ -696,7 +715,7 @@ impl Modifier {
 
     /// The Modifier List, WORLD-SPACE MODIFIERS group (always applied
     /// above the object-space modifiers).
-    pub const WSM_LIST: &'static [&'static str] = &["Camera Map (WSM)", "MapScaler (WSM)", "PathDeform (WSM)", "Point Cache (WSM)", "Subdivide (WSM)"];
+    pub const WSM_LIST: &'static [&'static str] = &["Camera Map (WSM)", "MapScaler (WSM)", "PatchDeform (WSM)", "PathDeform (WSM)", "Point Cache (WSM)", "Subdivide (WSM)"];
 
     /// Modifiers for cameras: not on the Modifier List, only on the
     /// Modifiers menu > Cameras and a camera's quad menu.
@@ -712,6 +731,7 @@ impl Modifier {
     pub fn is_wsm(&self) -> bool {
         match self {
             Modifier::PathDeform(d) => d.world,
+            Modifier::PatchDeform(d) => d.world,
             Modifier::CameraMap(d) => d.world,
             Modifier::MapScaler(d) => d.world,
             Modifier::PointCache(d) => d.world,
@@ -813,6 +833,10 @@ impl Modifier {
             "Turn To Poly" => Modifier::TurnToPoly { keep_convex: Param::new(false), limit_size: Param::new(false), max_size: Param::new(4), threshold: f(15.0) },
             "Turn To Mesh" => Modifier::TurnToMesh,
             "Turn To Patch" => Modifier::TurnToPatch { quads: Param::new(true) },
+            "Patch Select" => Modifier::PatchSelect { selection: StoredSelection::default(), input: crate::node::PatchObject::from_patch(Default::default()), last: BTreeMap::new() },
+            "Delete Patch" => Modifier::DeletePatch,
+            "PatchDeform" => Modifier::PatchDeform(Box::default()),
+            "PatchDeform (WSM)" => Modifier::PatchDeform(Box::new(crate::deform9::PatchDeformData { world: true, ..Default::default() })),
             "Material" => Modifier::Material { id: Param::new(1) },
             "Material By Element" => Modifier::MaterialByElement { random: Param::new(true), id_count: Param::new(2), seed: Param::new(0) },
             "VertexPaint" => Modifier::VertexPaint { channel: Param::new(0), brush_size: f(20.0), opacity: f(1.0), color: [f(1.0), f(1.0), f(1.0)], paint: BTreeMap::new(), coverage: BTreeMap::new(), layer_opacity: f(1.0), mode: Param::new(0), faces: Default::default() },
@@ -904,6 +928,9 @@ impl Modifier {
             Modifier::TurnToPoly { .. } => "Turn To Poly",
             Modifier::TurnToMesh => "Turn To Mesh",
             Modifier::TurnToPatch { .. } => "Turn To Patch",
+            Modifier::PatchSelect { .. } => "Patch Select",
+            Modifier::DeletePatch => "Delete Patch",
+            Modifier::PatchDeform(d) => if d.world { "PatchDeform (WSM)" } else { "PatchDeform" },
             Modifier::Material { .. } => "Material",
             Modifier::MaterialByElement { .. } => "Material By Element",
             Modifier::VertexPaint { .. } => "VertexPaint",
@@ -931,7 +958,7 @@ impl Modifier {
     /// Modifiers holding sub-object data by index (edits, selections, maps),
     /// which a topology change below breaks.
     pub fn topology_dependent(&self) -> bool {
-        matches!(self, Modifier::EditPoly { .. } | Modifier::EditMesh { .. } | Modifier::EditPatch { .. } | Modifier::EditSpline { .. } | Modifier::PolySelect { .. } | Modifier::MeshSelect { .. } | Modifier::SplineSelect { .. } | Modifier::UnwrapUVW(_) | Modifier::EditNormals(_) | Modifier::Hsds(_) | Modifier::VertexPaint { .. } | Modifier::FilletChamfer(_))
+        matches!(self, Modifier::EditPoly { .. } | Modifier::EditMesh { .. } | Modifier::EditPatch { .. } | Modifier::EditSpline { .. } | Modifier::PolySelect { .. } | Modifier::MeshSelect { .. } | Modifier::PatchSelect { .. } | Modifier::SplineSelect { .. } | Modifier::UnwrapUVW(_) | Modifier::EditNormals(_) | Modifier::Hsds(_) | Modifier::VertexPaint { .. } | Modifier::FilletChamfer(_))
     }
 
     /// Edit Spline: the shape data the entry edits.
@@ -987,9 +1014,10 @@ impl Modifier {
     }
 
     /// Edit Patch: the Editable Patch data the entry edits.
+    /// Patch Select: the lattice flowing in, which its levels pick on (read only).
     pub fn edit_patch(&self) -> Option<&crate::node::PatchObject> {
         match self {
-            Modifier::EditPatch { patch, .. } => Some(patch),
+            Modifier::EditPatch { patch, .. } | Modifier::PatchSelect { input: patch, .. } => Some(patch),
             _ => None,
         }
     }
@@ -1112,7 +1140,8 @@ impl Modifier {
         match self {
             Modifier::PolySelect { .. } | Modifier::EditPoly { .. } => &["Vertex", "Edge", "Border", "Polygon", "Element"],
             Modifier::MeshSelect { .. } | Modifier::EditMesh { .. } => &["Vertex", "Edge", "Face", "Polygon", "Element"],
-            Modifier::EditPatch { .. } => &["Vertex", "Handle", "Edge", "Patch", "Element"],
+            Modifier::EditPatch { .. } | Modifier::PatchSelect { .. } => &["Vertex", "Handle", "Edge", "Patch", "Element"],
+            Modifier::PatchDeform(d) if !d.world => &["Gizmo"],
             Modifier::SplineSelect { .. } => &["Vertex", "Segment", "Spline"],
             Modifier::FilletChamfer(_) => &["Vertex"],
             Modifier::EditSpline { .. } => &["Vertex", "Segment", "Spline"],
@@ -1139,6 +1168,7 @@ impl Modifier {
             Modifier::XForm { gizmo } | Modifier::Spherify { gizmo, .. } | Modifier::Mirror { gizmo, .. } | Modifier::Symmetry { gizmo, .. } | Modifier::Slice { gizmo, .. } | Modifier::FFD { gizmo, .. } | Modifier::UVWMap { gizmo, .. } => Some(gizmo),
             Modifier::VolSelect(d) => Some(&d.gizmo),
             Modifier::AffectRegion(d) => Some(&d.gizmo),
+            Modifier::PatchDeform(d) if !d.world => Some(&d.gizmo),
             Modifier::Bend { d, .. } | Modifier::Taper { d, .. } | Modifier::Twist { d, .. } | Modifier::Noise { d, .. } | Modifier::Stretch { d, .. } | Modifier::Squeeze { d, .. }
             | Modifier::Wave { d, .. } | Modifier::Ripple { d, .. } | Modifier::Melt { d, .. } | Modifier::Skew { d, .. } => Some(&d.gizmo),
             _ => None,
@@ -1159,6 +1189,7 @@ impl Modifier {
             Modifier::XForm { gizmo } | Modifier::Spherify { gizmo, .. } | Modifier::Mirror { gizmo, .. } | Modifier::Symmetry { gizmo, .. } | Modifier::Slice { gizmo, .. } | Modifier::FFD { gizmo, .. } | Modifier::UVWMap { gizmo, .. } => Some(gizmo),
             Modifier::VolSelect(d) => Some(&mut d.gizmo),
             Modifier::AffectRegion(d) => Some(&mut d.gizmo),
+            Modifier::PatchDeform(d) if !d.world => Some(&mut d.gizmo),
             Modifier::Bend { d, .. } | Modifier::Taper { d, .. } | Modifier::Twist { d, .. } | Modifier::Noise { d, .. } | Modifier::Stretch { d, .. } | Modifier::Squeeze { d, .. }
             | Modifier::Wave { d, .. } | Modifier::Ripple { d, .. } | Modifier::Melt { d, .. } | Modifier::Skew { d, .. } => Some(&mut d.gizmo),
             _ => None,
@@ -1170,6 +1201,7 @@ impl Modifier {
         match (self, name) {
             (Modifier::Taper { .. }, "Effect") => Some(&["XY", "X", "Y"]),
             (Modifier::PathDeform(_), "Path Deform Axis") => Some(&["X", "Y", "Z"]),
+            (Modifier::PatchDeform(_), "Patch Deform Plane") => Some(&["XY", "YZ", "ZX"]),
             (Modifier::PointCache(_), "Playback Type") => Some(&["Original Range", "Custom Start"]),
             (Modifier::SplineIkControl(_), "Link Types") => Some(&["Link All in Hierarchy", "Link All to Root", "No Linking"]),
             (Modifier::SplineIkControl(_), "Helper Display") => Some(&["Center Marker", "Axis Tripod", "Cross", "Box"]),
@@ -1219,6 +1251,7 @@ impl Modifier {
             Modifier::BevelProfile { profile, .. } => *profile,
             Modifier::Shell { bevel_spline, .. } => *bevel_spline,
             Modifier::PathDeform(d) => d.path,
+            Modifier::PatchDeform(d) => d.patch,
             Modifier::Substitute { node } => *node,
             Modifier::CameraMap(d) => d.camera,
             _ => None,
@@ -1292,6 +1325,7 @@ impl Modifier {
             Modifier::BevelProfile { profile, .. } => *profile = profile.and_then(f),
             Modifier::Shell { bevel_spline, .. } => *bevel_spline = bevel_spline.and_then(f),
             Modifier::PathDeform(d) => d.path = d.path.and_then(f),
+            Modifier::PatchDeform(d) => d.patch = d.patch.and_then(f),
             Modifier::Substitute { node } => *node = node.and_then(f),
             Modifier::CameraMap(d) => d.camera = d.camera.and_then(f),
             Modifier::SplineIkControl(d) => {
@@ -1373,7 +1407,7 @@ impl Modifier {
                 ("Threshold", Float(threshold.get())),
                 ("Smoothing Groups", Int(groups.get())),
             ],
-            Modifier::PolySelect { .. } | Modifier::MeshSelect { .. } | Modifier::SplineSelect { .. } | Modifier::DeleteSpline => Vec::new(),
+            Modifier::PolySelect { .. } | Modifier::MeshSelect { .. } | Modifier::SplineSelect { .. } | Modifier::DeleteSpline | Modifier::PatchSelect { .. } | Modifier::DeletePatch => Vec::new(),
             Modifier::VolSelect(d) => vec![
                 ("Stack Selection Level", Int(d.level)), ("Method", Int(d.method)), ("Invert", Bool(d.invert)), ("Selection Type", Int(d.crossing as u32)),
                 ("Volume", Int(d.volume)), ("Select By", Int(d.select_by)), ("Material ID", Int(d.material_id)), ("Smoothing Group", Int(d.smoothing_group)),
@@ -1385,6 +1419,10 @@ impl Modifier {
             Modifier::Surface { threshold, flip, remove_interior, steps } => vec![("Threshold", Float(*threshold)), ("Flip Normals", Bool(*flip)), ("Remove Interior Patches", Bool(*remove_interior)), ("Steps", Int(*steps))],
             Modifier::BevelProfile { cap_start, cap_end, .. } => vec![("Cap Start", Bool(*cap_start)), ("Cap End", Bool(*cap_end))],
             Modifier::AffectRegion(d) => vec![("Falloff", Float(d.falloff.get())), ("Pinch", Float(d.pinch.get())), ("Bubble", Float(d.bubble.get())), ("Ignore Back Facing", Bool(d.ignore_back_facing.get()))],
+            Modifier::PatchDeform(d) => vec![
+                ("U Percent", Float(d.u_percent.get())), ("U Stretch", Float(d.u_stretch.get())), ("V Percent", Float(d.v_percent.get())), ("V Stretch", Float(d.v_stretch.get())),
+                ("Rotation", Float(d.rotation.get())), ("Patch Deform Plane", Int(d.plane.get())), ("Flip", Bool(d.flip.get())),
+            ],
             Modifier::PathDeform(d) => vec![("Percent", Float(d.percent.get())), ("Stretch", Float(d.stretch.get())), ("Rotation", Float(d.rotation.get())), ("Twist", Float(d.twist.get())), ("Path Deform Axis", Int(d.axis.get())), ("Flip", Bool(d.flip.get()))],
             Modifier::VertexWeld { threshold } => vec![("Threshold", Float(threshold.get()))],
             Modifier::Substitute { .. } => Vec::new(),
@@ -1579,6 +1617,13 @@ impl Modifier {
             (Modifier::AffectRegion(d), "Pinch") => d.pinch.set(v),
             (Modifier::AffectRegion(d), "Bubble") => d.bubble.set(v),
             (Modifier::AffectRegion(d), "Ignore Back Facing") => d.ignore_back_facing.set(b),
+            (Modifier::PatchDeform(d), "U Percent") => d.u_percent.set(v),
+            (Modifier::PatchDeform(d), "U Stretch") => d.u_stretch.set(v),
+            (Modifier::PatchDeform(d), "V Percent") => d.v_percent.set(v),
+            (Modifier::PatchDeform(d), "V Stretch") => d.v_stretch.set(v),
+            (Modifier::PatchDeform(d), "Rotation") => d.rotation.set(v),
+            (Modifier::PatchDeform(d), "Patch Deform Plane") => d.plane.set(u.min(2)),
+            (Modifier::PatchDeform(d), "Flip") => d.flip.set(b),
             (Modifier::PathDeform(d), "Percent") => d.percent.set(v),
             (Modifier::PathDeform(d), "Stretch") => d.stretch.set(v),
             (Modifier::PathDeform(d), "Rotation") => d.rotation.set(v),
@@ -1797,7 +1842,7 @@ impl Modifier {
             Modifier::Mirror { .. } | Modifier::Symmetry { .. } | Modifier::Slice { .. } | Modifier::Lattice { .. } | Modifier::TurboSmooth { .. } | Modifier::MeshSmooth { .. } | Modifier::Shell { .. }
                 | Modifier::Optimize { .. } | Modifier::ProOptimizer { .. } | Modifier::MultiRes { .. } | Modifier::Tessellate { .. } | Modifier::Subdivide { .. } | Modifier::CapHoles | Modifier::DeleteMesh
                 | Modifier::Hsds(_) | Modifier::VertexWeld { .. } | Modifier::Substitute { .. }
-                | Modifier::FaceExtrude { .. } | Modifier::TurnToPoly { .. } | Modifier::TurnToMesh | Modifier::TurnToPatch { .. } | Modifier::EditPoly { .. } | Modifier::EditMesh { .. } | Modifier::EditPatch { .. }
+                | Modifier::FaceExtrude { .. } | Modifier::TurnToPoly { .. } | Modifier::TurnToMesh | Modifier::TurnToPatch { .. } | Modifier::DeletePatch | Modifier::EditPoly { .. } | Modifier::EditMesh { .. } | Modifier::EditPatch { .. }
                 | Modifier::Extrude { .. } | Modifier::Lathe { .. } | Modifier::Bevel { .. } | Modifier::Sweep { .. } | Modifier::EditSpline { .. }
         )
     }
@@ -2224,6 +2269,37 @@ impl Modifier {
                 crate::deform9::affect_region(d, v, &sel)
             }
             Modifier::PathDeform(d) => crate::deform9::path_deform(d, v, ctx),
+            Modifier::PatchDeform(d) => crate::deform9::patch_deform(d, v, ctx),
+            Modifier::PatchSelect { selection, .. } => {
+                let pm = v.patch.as_ref().ok_or("Patch Select needs a patch below it")?;
+                v.selection = None;
+                if !selection.ids.is_empty() && (selection.vertices != pm.verts.len() || selection.faces != pm.patches.len()) {
+                    v.warnings.push("Topology changed below Patch Select: its sub-object selection was discarded".into());
+                    v.patch_selection = None;
+                    return Ok(v);
+                }
+                v.patch_selection = (selection.level > 0).then(|| (selection.level, selection.ids.clone()));
+                patch_selection_to_mesh(&mut v);
+                Ok(v)
+            }
+            Modifier::DeletePatch => {
+                let mut pm = v.patch.take().ok_or("Delete Patch needs a patch below it")?;
+                let del: Vec<usize> = match v.patch_selection.take() {
+                    Some((1, ids)) => pm.patches_of_selection(&ids, &[], &[]).into_iter().collect(),
+                    Some((3, ids)) => pm.patches_of_selection(&[], &ids.iter().map(|e| *e as usize).collect::<Vec<_>>(), &[]).into_iter().collect(),
+                    Some((4 | 5, ids)) => pm.patches_of_selection(&[], &[], &ids.iter().map(|p| *p as usize).collect::<Vec<_>>()).into_iter().collect(),
+                    // Handles are not geometry: nothing to delete.
+                    Some(_) => Vec::new(),
+                    // No sub-object selection: the whole object, as Delete Mesh.
+                    None => (0..pm.patches.len()).collect(),
+                };
+                pm.delete_patches(&del);
+                let (steps, interior) = v.patch_steps.unwrap_or((crate::node::ObjectKind::PATCH_GRID_STEPS, false));
+                v.mesh = pm.tessellate(steps, interior);
+                v.patch = Some(pm);
+                v.selection = None;
+                Ok(v)
+            }
             Modifier::VertexWeld { threshold } => {
                 let all: Vec<VertexId> = (0..v.mesh.vertex_count() as u32).map(VertexId).collect();
                 loom_mesh::topo_ops::weld_vertices(&mut v.mesh, &all, threshold.get())?;
@@ -2497,7 +2573,7 @@ impl Modifier {
                         vertex.position += delta;
                     }
                 }
-                Ok(StackValue { mesh: out, selection: poly.passes_up.clone(), shape: None, shape_selection: None, warnings: Vec::new(), patch: None, patch_steps: None })
+                Ok(StackValue { mesh: out, selection: poly.passes_up.clone(), shape: None, shape_selection: None, warnings: Vec::new(), patch: None, patch_steps: None, patch_selection: None })
             }
             Modifier::EditMesh { poly, input_vertices, input_faces, snapshot } => {
                 if v.mesh.vertex_count() != *input_vertices || v.mesh.face_count() != *input_faces {
@@ -2511,13 +2587,15 @@ impl Modifier {
                         vertex.position += delta;
                     }
                 }
-                Ok(StackValue { mesh: out, selection: poly.passes_up.clone(), shape: None, shape_selection: None, warnings: Vec::new(), patch: None, patch_steps: None })
+                Ok(StackValue { mesh: out, selection: poly.passes_up.clone(), shape: None, shape_selection: None, warnings: Vec::new(), patch: None, patch_steps: None, patch_selection: None })
             }
             Modifier::EditPatch { patch, input_vertices, input_faces } => {
                 if v.mesh.vertex_count() != *input_vertices || v.mesh.face_count() != *input_faces {
                     return Err("topology changed below: its edits were dropped".into());
                 }
-                Ok(StackValue { mesh: patch.surface(), selection: None, shape: None, shape_selection: None, warnings: Vec::new(), patch: Some(patch.patch.clone()), patch_steps: Some((patch.steps.get(), patch.show_interior)) })
+                let mut out = StackValue { mesh: patch.surface(), selection: None, shape: None, shape_selection: None, warnings: Vec::new(), patch: Some(patch.patch.clone()), patch_steps: Some((patch.steps.get(), patch.show_interior)), patch_selection: patch.passes_up.clone() };
+                patch_selection_to_mesh(&mut out);
+                Ok(out)
             }
             Modifier::Extrude { amount, segments, cap_start, cap_end } => {
                 let shape = v.shape.take().ok_or("Extrude needs a shape (a spline) below it")?;
@@ -2700,6 +2778,30 @@ fn deform_msmooth(mesh: &Mesh, smoothness: f32, sep_smoothing: bool, sep_materia
 }
 
 /// Faces a modifier acts on: the incoming selection's, else all.
+/// A patch sub-object selection flowing up also selects the tessellated
+/// surface for the mesh modifiers above: Patch / Element levels its
+/// patches' faces, Vertex and Edge levels the surface vertices at the
+/// selected lattice vertices / along the selected edges (Handle: none).
+pub(crate) fn patch_selection_to_mesh(v: &mut StackValue) {
+    let (Some(pm), Some((level, ids))) = (&v.patch, &v.patch_selection) else { return };
+    let steps = v.patch_steps.map(|s| s.0).unwrap_or(crate::node::ObjectKind::PATCH_GRID_STEPS);
+    let points: Vec<Vec3> = match level {
+        1 => ids.iter().filter_map(|i| pm.verts.get(*i as usize).copied()).collect(),
+        3 => ids.iter().flat_map(|e| pm.edge_points(*e as usize, steps)).collect(),
+        4 | 5 => {
+            let ranges = pm.patch_face_ranges(steps);
+            let faces: Vec<u32> = ids.iter().filter_map(|p| ranges.get(*p as usize)).flat_map(|r| r.clone()).filter(|f| *f < v.mesh.face_count()).map(|f| f as u32).collect();
+            v.selection = Some((SubLevel::Face, faces));
+            return;
+        }
+        _ => return,
+    };
+    let key = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+    let points: std::collections::HashSet<[u32; 3]> = points.into_iter().map(key).collect();
+    let verts: Vec<u32> = (0..v.mesh.vertex_count() as u32).filter(|i| v.mesh.vertex_position(VertexId(*i)).is_some_and(|p| points.contains(&key(p)))).collect();
+    v.selection = Some((SubLevel::Vertex, verts));
+}
+
 fn selected_faces(v: &StackValue) -> Vec<loom_mesh::FaceId> {
     match &v.selection {
         Some((level, ids)) if !ids.is_empty() => loom_mesh::mesh_mods::faces_of_selection(&v.mesh, *level, ids),

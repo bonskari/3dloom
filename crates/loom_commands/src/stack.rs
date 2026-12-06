@@ -411,6 +411,9 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
                     state.mesh_patch.handle_level = handle;
                     state.sub_selection.clear();
                     state.mesh_dirty = true;
+                    if matches!(state.scene.node(id).map(|n| &n.modifiers[index as usize].modifier), Some(Modifier::PatchSelect { .. })) {
+                        crate::patch_edit::enter_patch_select_level(state, id, index as usize, level);
+                    }
                     continue;
                 }
                 if matches!(n.modifiers[index as usize].modifier, Modifier::Hsds(_)) {
@@ -619,6 +622,12 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
                             return Err("PathDeform: pick a shape as the path".into());
                         }
                         d.path = Some(picked);
+                    }
+                    Modifier::PatchDeform(d) => {
+                        if state.scene.evaluated(picked, None).value.patch.is_none() {
+                            return Err("PatchDeform: pick a patch object".into());
+                        }
+                        d.patch = Some(picked);
                     }
                     Modifier::Substitute { node } => {
                         if picked == id {
@@ -987,6 +996,11 @@ pub fn sync_selection(state: &mut AppState) {
     for id in ids {
         let Some(node) = state.scene.node(id) else { continue };
         let raw: Vec<u32> = crate::poly::raw_ids(state.selection_mode, &state.sub_selection.by_node().find(|(n, _)| *n == id).map(|(_, ids)| ids.iter().copied().collect::<Vec<_>>()).unwrap_or_default());
+        // Editable Patch / Edit Patch / Patch Select: the patch levels.
+        if crate::patch_edit::sync_patch_selection(state, id, &raw) {
+            continue;
+        }
+        let Some(node) = state.scene.node(id) else { continue };
         match node.active_entry {
             None => {
                 let ObjectKind::EditablePoly(p) = &node.object else { continue };
@@ -1444,6 +1458,10 @@ fn add_modifier(state: &mut AppState, name: &str) -> Result<Value, String> {
                             p.patch = loom_mesh::patch::PatchMesh::from_mesh(&input_poly);
                         }
                     }
+                }
+                if let Modifier::PatchSelect { input, .. } = &mut modifier {
+                    // Patch Select picks on the lattice flowing in.
+                    *input = crate::patch_edit::input_lattice(state, *id, at);
                 }
                 if matches!(modifier, Modifier::FFD { .. } | Modifier::EditPoly { .. } | Modifier::EditMesh { .. }) {
                     // An FFD lattice is fitted to what flows into it; an Edit Poly starts from it.

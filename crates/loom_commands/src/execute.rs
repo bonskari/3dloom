@@ -959,7 +959,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
                         _ => 5,
                     },
                     // Edit Patch: Vertex, Handle, Edge, Patch, Element.
-                    (loom_scene::Modifier::EditPatch { .. }, m) => match m {
+                    (loom_scene::Modifier::EditPatch { .. } | loom_scene::Modifier::PatchSelect { .. }, m) => match m {
                         SelectionMode::Vertex => 1,
                         SelectionMode::Edge | SelectionMode::Border => 3,
                         SelectionMode::Face => 4,
@@ -5283,6 +5283,10 @@ fn transform_selection_each(state: &mut AppState, label: &str, matrix_for: Matri
         return crate::morph::transform_points(state, label, m);
     }
     if crate::morph::control_vertex_level(state).is_some() {
+        return Ok(json!({}));
+    }
+    // Patch Select levels only select: the transform tools move nothing.
+    if state.selection_mode != SelectionMode::Object && state.selection.iter().any(|id| state.scene.node(*id).is_some_and(|n| n.patch_select_active())) {
         return Ok(json!({}));
     }
     let mut changes = Vec::new();

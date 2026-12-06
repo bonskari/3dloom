@@ -2215,6 +2215,9 @@ commands! {
     PatchExtrude => "Patch Extrude", Loom, "Editable Patch > Geometry (Patch) > Extrude & Bevel: the selected patches extrude by `amount` along their normals and their outline grows by `outline`." { amount: f32, outline: f32 };
     PatchRelax => "Patch Relax", Loom, "Editable Patch > Surface > Relax: the selected vertices (all when none) move toward their neighbours by Relax Value, Iterations times (Keep Boundary Points Fixed).";
     PatchFlipNormals => "Patch Flip Normals", Loom, "Editable Patch > Surface Properties (Patch) > Flip: the selected patches turn over.";
+    PatchSelectOpenEdges => "Patch Select Open Edges", Loom, "Patch Select / Editable Patch at the Edge level > Select Open Edges: adds the edges used by one patch only.";
+    PatchGetSelection => "Patch Get Selection", Loom, "Patch Select > Get from Other Levels: adds the sub-objects of the current level that contain the last selection made at level `from` (1 Vertex, 3 Edge, 4 Patch)." { from: u32 };
+    PatchSelectById => "Patch Select By ID", Loom, "Patch Select / Editable Patch at the Patch or Element level > Select by Material ID: the patches with material ID `id` (`op` add keeps the selection, subtract removes them)." { id: u32, op: SelectOp };
     SelectionFilter => "Selection Filter", Loom, "Main Toolbar > Selection Filter list: which object kinds the viewport can select." { filter: crate::state::SelectionFilter };
     WindowCrossingSelectionToggle => "Window/Crossing Selection Toggle", Loom, "Main Toolbar > Window/Crossing: region selection takes fully enclosed objects only (Window) or anything touched (Crossing).";
     CycleSelectionMethod => "Cycle Selection Method", MainUI, "Cycle the Selection Region flyout: Rectangular, Circular, Fence, Lasso, Paint (Ctrl+F).";

@@ -783,13 +783,20 @@ impl Scene {
             Some((self.object_matrix(other), self.evaluated(other, None).value.patch.clone()?))
         };
         let ctx = EvalCtx { object_world, object_inverse: object_world.inverse(), lookup: Some(&lookup), shape_lookup: Some(&shape_lookup), eval_shape_lookup: Some(&eval_shape_lookup), world_lookup: Some(&world_lookup), eval_lookup: Some(&eval_lookup), self_world_at: Some(&self_world_at), camera_fov: Some(&camera_fov), bone_squashes: Some(&bone_squashes), eval_patch_lookup: Some(&eval_patch_lookup) };
-        let mut value = StackValue { mesh: node.map(|n| n.object.display_output()).unwrap_or_default(), selection: None, shape: node.and_then(|n| n.object.shape()), shape_selection: None, warnings: Vec::new(), patch: node.and_then(|n| n.object.patch_mesh()), patch_steps: node.and_then(|n| n.object.patch_steps()) };
+        let mut value = StackValue { mesh: node.map(|n| n.object.display_output()).unwrap_or_default(), selection: None, shape: node.and_then(|n| n.object.shape()), shape_selection: None, warnings: Vec::new(), patch: node.and_then(|n| n.object.patch_mesh()), patch_steps: node.and_then(|n| n.object.patch_steps()), patch_selection: None };
         let mut warnings = Vec::new();
         if let Some(n) = node {
             // An Editable Poly at a sub-object level passes its selection up.
             if let crate::node::ObjectKind::EditablePoly(p) | crate::node::ObjectKind::EditableMesh(p) = &n.object {
                 if let Some(sel) = &p.passes_up {
                     value.selection = Some(sel.clone());
+                }
+            }
+            // So does an Editable Patch.
+            if let crate::node::ObjectKind::EditablePatch(p) = &n.object {
+                if p.passes_up.is_some() {
+                    value.patch_selection = p.passes_up.clone();
+                    crate::modifier::patch_selection_to_mesh(&mut value);
                 }
             }
             let last = upto.map(|u| u + 1).unwrap_or(n.modifiers.len()).min(n.modifiers.len());
@@ -830,10 +837,17 @@ impl Scene {
                     value.shape = None;
                     value.shape_selection = None;
                 }
-                // Patches flow up from Surface, Edit Patch, Turn To Patch and Skin (which moves the lattice) only.
-                if !matches!(modifier, crate::modifier::Modifier::Surface { .. } | crate::modifier::Modifier::EditPatch { .. } | crate::modifier::Modifier::TurnToPatch { .. } | crate::modifier::Modifier::Skin(_)) {
+                // Patches flow up from Surface, Edit Patch, Turn To Patch, Patch Select, Delete Patch and Skin (which moves the lattice) only.
+                if !matches!(
+                    modifier,
+                    crate::modifier::Modifier::Surface { .. } | crate::modifier::Modifier::EditPatch { .. } | crate::modifier::Modifier::TurnToPatch { .. } | crate::modifier::Modifier::PatchSelect { .. } | crate::modifier::Modifier::DeletePatch | crate::modifier::Modifier::Skin(_)
+                ) {
                     value.patch = None;
                     value.patch_steps = None;
+                }
+                // A patch selection is passed on by Patch Select and Edit Patch only.
+                if !matches!(modifier, crate::modifier::Modifier::PatchSelect { .. } | crate::modifier::Modifier::EditPatch { .. }) {
+                    value.patch_selection = None;
                 }
             }
         }

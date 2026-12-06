@@ -435,6 +435,66 @@ impl PatchMesh {
         self.compact();
     }
 
+    /// The patches a sub-object selection deletes: the selected patches, the
+    /// patches along the selected edges and the patches using the selected
+    /// vertices (Delete at a patch level, the Delete Patch modifier).
+    pub fn patches_of_selection(&self, verts: &[u32], edges: &[usize], patches: &[usize]) -> BTreeSet<usize> {
+        let mut del: BTreeSet<usize> = patches.iter().copied().filter(|p| *p < self.patches.len()).collect();
+        for e in edges.iter().filter_map(|e| self.edges.get(*e)) {
+            let [a, b] = e.v;
+            for (i, p) in self.patches.iter().enumerate() {
+                let n = p.v.len();
+                if (0..n).any(|k| (p.v[k], p.v[(k + 1) % n]) == (a, b) || (p.v[k], p.v[(k + 1) % n]) == (b, a)) {
+                    del.insert(i);
+                }
+            }
+        }
+        if !verts.is_empty() {
+            let vs: BTreeSet<u32> = verts.iter().copied().collect();
+            for (i, p) in self.patches.iter().enumerate() {
+                if p.v.iter().any(|v| vs.contains(v)) {
+                    del.insert(i);
+                }
+            }
+        }
+        del
+    }
+
+    /// The tessellated points along edge `e` at `steps` (both ends included),
+    /// computed as `tessellate` computes them, so they are the surface's own
+    /// vertex positions.
+    pub fn edge_points(&self, e: usize, steps: u32) -> Vec<Vec3> {
+        let Some(edge) = self.edges.get(e) else { return Vec::new() };
+        let n = (steps.min(100) + 1) as usize;
+        let curve = self.edge_curve(edge.v[0], edge.v[1]);
+        let mut pts = vec![self.verts[edge.v[0] as usize]];
+        pts.extend((1..n).map(|k| bez(curve, k as f32 / n as f32)));
+        pts.push(self.verts[edge.v[1] as usize]);
+        pts
+    }
+
+    /// The edges used by one patch only (Select Open Edges).
+    pub fn open_edges(&self) -> Vec<usize> {
+        self.edge_uses().iter().enumerate().filter(|(_, u)| **u == 1).map(|(i, _)| i).collect()
+    }
+
+    /// The tessellated faces of each patch at `steps`, in order: a patch of
+    /// either kind is cut into (Steps + 1)² faces; a patch `tessellate`
+    /// skips has none.
+    pub fn patch_face_ranges(&self, steps: u32) -> Vec<std::ops::Range<usize>> {
+        let n = (steps.min(100) + 1) as usize;
+        let mut at = 0;
+        self.patches
+            .iter()
+            .map(|p| {
+                let valid = (p.v.len() == 3 || p.v.len() == 4) && p.v.iter().all(|v| (*v as usize) < self.verts.len());
+                let r = at..at + if valid { n * n } else { 0 };
+                at = r.end;
+                r
+            })
+            .collect()
+    }
+
     /// Delete (vertex level): the patches using the vertices go.
     pub fn delete_vertices(&mut self, verts: &[u32]) {
         let del: BTreeSet<u32> = verts.iter().copied().collect();

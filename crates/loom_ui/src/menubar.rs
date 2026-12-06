@@ -1310,9 +1310,9 @@ const REPO_URL: &str = "https://github.com/bonskari/3dloom";
 /// the Modifier List that belong to it (label, Modifier List name).
 /// Categories with no modifier in Loom (NURBS Editing) are left out.
 pub const MODIFIERS_MENU: &[(&str, &[(&str, &str)])] = &[
-    ("Selection Modifiers", &[("Mesh Select", "Mesh Select"), ("Poly Select", "Poly Select"), ("Spline Select", "Spline Select"), ("Vol. Select", "Vol. Select")]),
+    ("Selection Modifiers", &[("Mesh Select", "Mesh Select"), ("Patch Select", "Patch Select"), ("Poly Select", "Poly Select"), ("Spline Select", "Spline Select"), ("Vol. Select", "Vol. Select")]),
     ("Patch/Spline Editing", &[
-        ("CrossSection", "CrossSection"), ("Delete Spline", "Delete Spline"), ("Edit Patch", "Edit Patch"), ("Edit Spline", "Edit Spline"), ("Fillet/Chamfer", "Fillet/Chamfer"), ("Lathe", "Lathe"),
+        ("CrossSection", "CrossSection"), ("Delete Patch", "Delete Patch"), ("Delete Spline", "Delete Spline"), ("Edit Patch", "Edit Patch"), ("Edit Spline", "Edit Spline"), ("Fillet/Chamfer", "Fillet/Chamfer"), ("Lathe", "Lathe"),
         ("Normalize Spline", "Normalize Spline"), ("Renderable Spline", "Renderable Spline"), ("Surface", "Surface"), ("Sweep", "Sweep"), ("Trim/Extend", "Trim/Extend"),
     ]),
     ("Mesh Editing", &[
@@ -1323,7 +1323,7 @@ pub const MODIFIERS_MENU: &[(&str, &[(&str, &str)])] = &[
     ]),
     ("Conversion", &[("Turn To Mesh", "Turn To Mesh"), ("Turn To Patch", "Turn To Patch"), ("Turn To Poly", "Turn To Poly")]),
     ("Animation Modifiers", &[
-        ("Flex", "Flex"), ("Linked XForm", "Linked XForm"), ("Melt", "Melt"), ("Morpher", "Morpher"), ("PathDeform", "PathDeform"), ("PathDeform (WSM)", "PathDeform (WSM)"),
+        ("Flex", "Flex"), ("Linked XForm", "Linked XForm"), ("Melt", "Melt"), ("Morpher", "Morpher"), ("PatchDeform", "PatchDeform"), ("PatchDeform (WSM)", "PatchDeform (WSM)"), ("PathDeform", "PathDeform"), ("PathDeform (WSM)", "PathDeform (WSM)"),
         ("Skin", "Skin"), ("Skin Morph", "Skin Morph"), ("Skin Wrap", "Skin Wrap"), ("Skin Wrap Patch", "Skin Wrap Patch"), ("Spline IK Control", "Spline IK Control"),
     ]),
     ("UV Coordinates", &[

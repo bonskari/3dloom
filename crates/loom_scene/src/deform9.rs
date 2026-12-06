@@ -330,3 +330,189 @@ pub fn spline_ik_control(d: &SplineIkControlData, mut v: StackValue, ctx: &EvalC
     v.shape_selection = None;
     Ok(v)
 }
+
+/// PatchDeform and PatchDeform (WSM) (`world`): the object is laid onto a
+/// picked rectangular quad patch, its plane's two axes along the patch's U
+/// and V, its third axis along the surface normal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PatchDeformData {
+    pub patch: Option<NodeId>,
+    pub u_percent: Param<f32>,
+    pub u_stretch: Param<f32>,
+    pub v_percent: Param<f32>,
+    pub v_stretch: Param<f32>,
+    pub rotation: Param<f32>,
+    /// Patch Deform Plane: 0 XY, 1 YZ, 2 ZX.
+    pub plane: Param<u32>,
+    pub flip: Param<bool>,
+    /// Gizmo: places the patch copy relative to the object (object space).
+    pub gizmo: Transform,
+    /// The WSM: the patch is used where it is in the world.
+    pub world: bool,
+}
+
+impl Default for PatchDeformData {
+    fn default() -> Self {
+        Self {
+            patch: None,
+            u_percent: Param::new(50.0),
+            u_stretch: Param::new(1.0),
+            v_percent: Param::new(50.0),
+            v_stretch: Param::new(1.0),
+            rotation: Param::new(0.0),
+            plane: Param::new(0),
+            flip: Param::new(false),
+            gizmo: Transform::default(),
+            world: false,
+        }
+    }
+}
+
+/// A rectangular grid of quad patches laid out by walking shared edges:
+/// each lattice vertex gets integer grid coordinates.
+struct PatchGrid {
+    pm: loom_mesh::patch::PatchMesh,
+    /// Patch at each cell (column, row) and its corners' grid offsets in the cell.
+    cells: std::collections::HashMap<(i32, i32), (usize, [(i32, i32); 4])>,
+    cols: i32,
+    rows: i32,
+    /// Mean surface length along U and V, so object units map to patch units.
+    len_u: f32,
+    len_v: f32,
+}
+
+impl PatchGrid {
+    fn new(pm: loom_mesh::patch::PatchMesh) -> Option<Self> {
+        use std::collections::HashMap;
+        let quads: Vec<usize> = (0..pm.patches.len()).filter(|p| pm.patches[*p].is_quad()).collect();
+        let first = *quads.first()?;
+        let mut grid: HashMap<u32, (i32, i32)> = HashMap::new();
+        let c = &pm.patches[first].v;
+        for (k, g) in [(0, 0), (1, 0), (1, 1), (0, 1)].into_iter().enumerate() {
+            grid.insert(c[k], g);
+        }
+        let mut placed = vec![false; pm.patches.len()];
+        placed[first] = true;
+        let mut queue = std::collections::VecDeque::from([first]);
+        while let Some(p) = queue.pop_front() {
+            let pv = pm.patches[p].v.clone();
+            for &q in &quads {
+                if placed[q] {
+                    continue;
+                }
+                let qv = &pm.patches[q].v;
+                // A shared edge a–b; the corners next to it in P give the step across.
+                let Some(k) = (0..4).find(|k| {
+                    let (a, b) = (qv[*k], qv[(k + 1) % 4]);
+                    (0..4).any(|j| (pv[j] == a && pv[(j + 1) % 4] == b) || (pv[j] == b && pv[(j + 1) % 4] == a))
+                }) else {
+                    continue;
+                };
+                let (a, b) = (qv[k], qv[(k + 1) % 4]);
+                let (d, c2) = (qv[(k + 3) % 4], qv[(k + 2) % 4]);
+                let across = |x: u32, other: u32| -> Option<(i32, i32)> {
+                    // The corner of P next to x that is not on the shared edge.
+                    let j = pv.iter().position(|v| *v == x)?;
+                    let n = [pv[(j + 1) % 4], pv[(j + 3) % 4]].into_iter().find(|v| *v != other)?;
+                    let (gx, gn) = (grid[&x], grid[&n]);
+                    Some((2 * gx.0 - gn.0, 2 * gx.1 - gn.1))
+                };
+                let (Some(ga), Some(gb)) = (across(a, b), across(b, a)) else { continue };
+                grid.entry(d).or_insert(ga);
+                grid.entry(c2).or_insert(gb);
+                placed[q] = true;
+                queue.push_back(q);
+            }
+        }
+        let (mut lo, mut hi) = ((i32::MAX, i32::MAX), (i32::MIN, i32::MIN));
+        for g in grid.values() {
+            lo = (lo.0.min(g.0), lo.1.min(g.1));
+            hi = (hi.0.max(g.0), hi.1.max(g.1));
+        }
+        let mut cells = HashMap::new();
+        for &q in quads.iter().filter(|q| placed[**q]) {
+            let gs: Vec<(i32, i32)> = pm.patches[q].v.iter().map(|v| grid[v]).collect();
+            let cell = (gs.iter().map(|g| g.0).min()? - lo.0, gs.iter().map(|g| g.1).min()? - lo.1);
+            let offs: [(i32, i32); 4] = std::array::from_fn(|k| (gs[k].0 - lo.0 - cell.0, gs[k].1 - lo.1 - cell.1));
+            cells.insert(cell, (q, offs));
+        }
+        let (cols, rows) = (hi.0 - lo.0, hi.1 - lo.1);
+        if cols < 1 || rows < 1 {
+            return None;
+        }
+        let mut g = PatchGrid { pm, cells, cols, rows, len_u: 1.0, len_v: 1.0 };
+        let samples = 16;
+        let line = |g: &PatchGrid, f: &dyn Fn(f32) -> (f32, f32)| -> f32 { (0..samples).map(|i| g.point(f(i as f32 / samples as f32).0, f(i as f32 / samples as f32).1).distance(g.point(f((i + 1) as f32 / samples as f32).0, f((i + 1) as f32 / samples as f32).1))).sum() };
+        let lu = line(&g, &|t| (t, 0.5));
+        let lv = line(&g, &|t| (0.5, t));
+        g.len_u = lu.max(1e-6);
+        g.len_v = lv.max(1e-6);
+        Some(g)
+    }
+
+    /// The surface point at grid fractions (u, v) in 0..=1.
+    fn point(&self, u: f32, v: f32) -> Vec3 {
+        let (gu, gv) = (u.clamp(0.0, 1.0) * self.cols as f32, v.clamp(0.0, 1.0) * self.rows as f32);
+        let cell = ((gu.floor() as i32).min(self.cols - 1), (gv.floor() as i32).min(self.rows - 1));
+        let Some((p, offs)) = self.cells.get(&cell) else { return Vec3::ZERO };
+        let l = glam::Vec2::new(gu - cell.0 as f32, gv - cell.1 as f32);
+        let c0 = glam::Vec2::new(offs[0].0 as f32, offs[0].1 as f32);
+        let d1 = glam::Vec2::new(offs[1].0 as f32, offs[1].1 as f32) - c0;
+        let d3 = glam::Vec2::new(offs[3].0 as f32, offs[3].1 as f32) - c0;
+        let (s, t) = ((l - c0).dot(d1), (l - c0).dot(d3));
+        self.pm.quad_point(&self.pm.patches[*p], s.clamp(0.0, 1.0), t.clamp(0.0, 1.0))
+    }
+
+    /// Point, U and V tangents (per unit fraction) and unit normal at (u, v);
+    /// beyond the patch the surface continues along its edge tangents.
+    fn frame(&self, u: f32, v: f32) -> (Vec3, Vec3, Vec3, Vec3) {
+        let (cu, cv) = (u.clamp(0.0, 1.0), v.clamp(0.0, 1.0));
+        let h = 1e-3;
+        let du = (self.point((cu + h).min(1.0), cv) - self.point((cu - h).max(0.0), cv)) / ((cu + h).min(1.0) - (cu - h).max(0.0));
+        let dv = (self.point(cu, (cv + h).min(1.0)) - self.point(cu, (cv - h).max(0.0))) / ((cv + h).min(1.0) - (cv - h).max(0.0));
+        let n = du.cross(dv).normalize_or_zero();
+        let p = self.point(cu, cv) + du * (u - cu) + dv * (v - cv);
+        (p, du, dv, n)
+    }
+}
+
+pub fn patch_deform(d: &PatchDeformData, mut v: StackValue, ctx: &EvalCtx<'_>) -> Result<StackValue, String> {
+    let Some(patch) = d.patch else { return Ok(v) };
+    let lookup = ctx.eval_patch_lookup.ok_or("PatchDeform: no patch lookup")?;
+    let (patch_world, pm) = lookup(patch).ok_or("PatchDeform: pick a patch object (one that does not depend on this object)")?;
+    let grid = PatchGrid::new(pm).ok_or("PatchDeform: the patch needs a rectangular grid of quad patches")?;
+    // Patch space → this object's space: the gizmo places it (object space),
+    // the WSM uses the patch where it is.
+    let to_object = if d.world { ctx.object_inverse * patch_world } else { d.gizmo.matrix() };
+    let normal_m = Mat4::from_mat3(glam::Mat3::from_mat4(to_object).inverse().transpose());
+    let (ia, ib, ih) = match d.plane.get().min(2) {
+        0 => (0, 1, 2),
+        1 => (1, 2, 0),
+        _ => (2, 0, 1),
+    };
+    let sign = if d.flip.get() { -1.0 } else { 1.0 };
+    let rot = d.rotation.get().to_radians();
+    let (sr, cr) = rot.sin_cos();
+    let (u0, v0) = (d.u_percent.get() / 100.0, d.v_percent.get() / 100.0);
+    let (su, sv) = (d.u_stretch.get(), d.v_stretch.get());
+    let targets: Vec<Vec3> = v
+        .mesh
+        .vertices()
+        .iter()
+        .map(|vert| {
+            let p = vert.position;
+            let (a, b) = (p[ia] * sign, p[ib]);
+            let (a, b) = (a * cr - b * sr, a * sr + b * cr);
+            let u = u0 + a * su / grid.len_u;
+            let w = v0 + b * sv / grid.len_v;
+            let (pos, _, _, n) = grid.frame(u, w);
+            let n = normal_m.transform_vector3(n).normalize_or_zero();
+            to_object.transform_point3(pos) + n * p[ih] * sign
+        })
+        .collect();
+    for (vert, t) in v.mesh.vertices_mut().iter_mut().zip(targets) {
+        vert.position = t;
+    }
+    Ok(v)
+}
