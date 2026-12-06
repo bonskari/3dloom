@@ -25,6 +25,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
                 }
             }
         });
+        // An Edit Poly modifier: Use Stack Selection.
+        let stack_sel = edit_poly_use_stack(app);
+        if let Some(on) = stack_sel {
+            let mut use_stack = on;
+            if ui.checkbox(&mut use_stack, "Use Stack Selection").changed() {
+                let _ = app.dispatch(Command::UseStackSelectionToggle);
+            }
+        }
         ui.horizontal(|ui| {
             let mut bv = app.state.select_by_vertex;
             if ui.checkbox(&mut bv, "By Vertex").changed() {
@@ -83,6 +91,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
                 });
             });
         });
+        if stack_sel.is_some() && ui.button("Get Stack Selection").clicked() {
+            if let Err(e) = app.dispatch(Command::GetStackSelection) {
+                app.state.status_prompt = e;
+            }
+        }
         // Label above the radios, as in Max: on one row they widened the panel.
         ui.label("Preview Selection");
         ui.horizontal(|ui| {
@@ -117,4 +130,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
             ui.label(what);
         }
     });
+}
+
+/// The one selected object's active Edit Poly modifier's Use Stack Selection
+/// (None when the rollout is the Editable Poly's).
+fn edit_poly_use_stack(app: &LoomApp) -> Option<bool> {
+    if app.state.selection.len() != 1 {
+        return None;
+    }
+    let id = app.state.selection.iter().next()?;
+    let node = app.state.scene.node(*id)?;
+    match node.modifiers.get(node.active_entry?)?.modifier {
+        loom_scene::Modifier::EditPoly { use_stack_selection, .. } => Some(use_stack_selection),
+        _ => None,
+    }
 }

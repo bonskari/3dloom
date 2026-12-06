@@ -339,7 +339,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
         }
         Category::Helpers => {
             egui::ComboBox::from_id_salt("create_helper_class").selected_text(app.helper_class).show_ui(ui, |ui| {
-                for label in ["Standard", "Atmospheric Apparatus", "Assembly Heads", "Camera Match"] {
+                for label in ["Standard", "Atmospheric Apparatus", "Assembly Heads", "Camera Match", "Manipulators"] {
                     if ui.selectable_label(app.helper_class == label, label).clicked() && app.helper_class != label {
                         app.helper_class = label;
                         app.start_create(None);
@@ -348,6 +348,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
             });
             let kinds: &[crate::HelperKind] = match app.helper_class {
                 "Camera Match" => &[crate::HelperKind::CamPoint],
+                "Manipulators" => &[crate::HelperKind::ConeAngle, crate::HelperKind::PlaneAngle, crate::HelperKind::Slider],
                 "Assembly Heads" => &[crate::HelperKind::Luminaire],
                 "Atmospheric Apparatus" => &[crate::HelperKind::BoxGizmo, crate::HelperKind::SphereGizmo, crate::HelperKind::CylGizmo],
                 _ => &[crate::HelperKind::Dummy, crate::HelperKind::Point, crate::HelperKind::Grid, crate::HelperKind::Tape, crate::HelperKind::Protractor, crate::HelperKind::Compass],
@@ -561,6 +562,31 @@ pub fn parameters(ui: &mut egui::Ui, app: &mut LoomApp) {
     }
     if matches!(node.object, loom_scene::ObjectKind::Protractor { .. }) {
         protractor_parameters(ui, app, id);
+        return;
+    }
+    if let loom_scene::ObjectKind::Manipulator(m) = &node.object {
+        let label = (m.kind == loom_scene::ManipKind::Slider).then(|| m.label.clone());
+        rollout(ui, "Parameters", true, |ui| {
+            if let Some(original) = label {
+                // Slider: the Label it shows in the viewport (kept while typing).
+                let key = egui::Id::new(("slider_label", id.0));
+                let mut text = ui.ctx().data(|d| d.get_temp::<String>(key)).unwrap_or_else(|| original.clone());
+                ui.horizontal(|ui| {
+                    ui.label("Label:");
+                    let r = ui.text_edit_singleline(&mut text);
+                    if r.changed() {
+                        ui.ctx().data_mut(|d| d.insert_temp(key, text.clone()));
+                    }
+                    if r.lost_focus() {
+                        ui.ctx().data_mut(|d| d.remove::<String>(key));
+                    }
+                    if r.lost_focus() && text != original {
+                        let _ = app.dispatch(Command::SetManipulatorLabel { id: id.0, label: text.clone() });
+                    }
+                });
+            }
+            param_grid(ui, app, id, "manipulator", &params);
+        });
         return;
     }
     if let loom_scene::ObjectKind::AtmosApparatus { shape, seed, .. } = &node.object {

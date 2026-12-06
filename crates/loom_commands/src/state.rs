@@ -2148,6 +2148,10 @@ pub struct AppState {
     pub walk: WalkThrough,
     /// Configure Modifier Sets > Show All Sets in List.
     pub show_all_sets_in_list: bool,
+    /// Modifier List > Use Pivot Points: a modifier added to several
+    /// objects works about each one's pivot (on) or about the selection's
+    /// centre as one modifier (off); kept for the session.
+    pub use_pivot_points: bool,
     /// Track bar Configure > Show Frame Numbers.
     pub track_bar_frame_numbers: bool,
     /// Track bar > Configure > Show Selection Range (off: this build's default, the reference gives none).
@@ -2724,6 +2728,7 @@ impl AppState {
             nav_mode: NavMode::None,
             walk: WalkThrough::default(),
             show_all_sets_in_list: false,
+            use_pivot_points: false,
             track_bar_frame_numbers: true,
             track_bar_selection_range: false,
             track_bar_keyable_only: false,

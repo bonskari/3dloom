@@ -685,6 +685,34 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             state.show_modifier_set = !state.show_modifier_set;
             Ok(json!({ "buttons": state.show_modifier_set }))
         }
+        C::GetStackSelection => {
+            let (id, index) = active_edit_poly(state).ok_or("Get Stack Selection: make an Edit Poly modifier the active stack entry")?;
+            let passed = passed_selection(state, id, index);
+            let level = passed.as_ref().map(|(l, _)| mode_of_level(*l));
+            if state.selection_mode == SelectionMode::Object {
+                if let Some(mode) = level {
+                    crate::execute::execute(state, C::SelectionMode { mode })?;
+                }
+            }
+            let mode = state.selection_mode;
+            let ids = passed.filter(|(l, _)| same_level(mode, *l)).map(|(_, ids)| ids).unwrap_or_default();
+            crate::execute::set_sub_selection(state, mode, vec![(id, ids)]);
+            Ok(selection_json(state))
+        }
+        C::UseStackSelectionToggle => {
+            let (id, index) = active_edit_poly(state).ok_or("Use Stack Selection: make an Edit Poly modifier the active stack entry")?;
+            let node = state.scene.node(id).ok_or("missing node")?;
+            let mut stack = node.modifiers.clone();
+            let on = match &mut stack[index].modifier {
+                Modifier::EditPoly { use_stack_selection, .. } => {
+                    *use_stack_selection = !*use_stack_selection;
+                    *use_stack_selection
+                }
+                _ => return Err("not an Edit Poly".into()),
+            };
+            commit_change(state, "Use Stack Selection", Change::SetStack { id, before: node.modifiers.clone(), after: stack })?;
+            Ok(json!({ "use_stack_selection": on }))
+        }
         other => Err(format!("not a stack command: {other:?}")),
     }
 }
@@ -1364,6 +1392,10 @@ fn add_modifier(state: &mut AppState, name: &str) -> Result<Value, String> {
             // The sub-object selection the poly being edited passes up stays
             // with it (the Editable Poly's level stays under the new entry).
             freeze_passes_up(state, &ids);
+            // Use Pivot Points off, several objects: one modifier about the
+            // selection's centre (world box), shared by all of them.
+            let shared = (ids.len() > 1 && !state.use_pivot_points && is_selection_centred(&modifier)).then(|| selection_box(state, &ids, &modifier));
+            let mut first: Option<(NodeId, usize)> = None;
             let mut changes = Vec::new();
             let mut inserted = Vec::new();
             for id in &ids {
@@ -1371,6 +1403,17 @@ fn add_modifier(state: &mut AppState, name: &str) -> Result<Value, String> {
                 let mut stack = node.modifiers.clone();
                 let at = insert_index(node, &modifier);
                 let mut modifier = modifier.clone();
+                if let Some((lo, hi)) = shared {
+                    // The gizmo at the selection's centre with world axes: its space is the world's offset from the centre.
+                    let c = (lo + hi) * 0.5;
+                    let g = state.scene.object_matrix(*id).inverse() * glam::Mat4::from_translation(c);
+                    if let Some(gz) = modifier.gizmo_mut() {
+                        *gz = loom_scene::Transform::from_matrix(g);
+                    }
+                    if let Some(d) = modifier.deformer_mut() {
+                        d.extents = Some([lo - c, hi - c]);
+                    }
+                }
                 if modifier.needs_shape() {
                     // Refuses Extrude / Lathe / Bevel / Sweep / Edit Spline on a mesh.
                     let Some(input_shape) = input_shape(state, *id, at) else {
@@ -1416,6 +1459,11 @@ fn add_modifier(state: &mut AppState, name: &str) -> Result<Value, String> {
                 if name == "Edit Mesh" {
                     slot.name = "Edit Mesh".to_owned();
                 }
+                if shared.is_some() {
+                    // The first object holds the modifier, the others instance it.
+                    slot.instance_of = first;
+                    first = first.or(Some((*id, at)));
+                }
                 if matches!(slot.modifier, Modifier::EditNormals(_)) {
                     // Edit Normals starts at its Normal level: the normals show at once.
                     slot.sub_level = 1;
@@ -1450,4 +1498,112 @@ fn add_modifier(state: &mut AppState, name: &str) -> Result<Value, String> {
             state.sub_selection.clear();
             Ok(stack_json(state))
         }
+}
+
+/// The modifiers Use Pivot Points off centres on a selection: those that
+/// work about a gizmo (the deformations, XForm, Spherify, Mirror, Symmetry,
+/// Slice).
+fn is_selection_centred(m: &Modifier) -> bool {
+    m.deformer().is_some() || matches!(m, Modifier::XForm { .. } | Modifier::Spherify { .. } | Modifier::Mirror { .. } | Modifier::Symmetry { .. } | Modifier::Slice { .. })
+}
+
+/// The world box of what flows into a new `modifier` on each of `ids`.
+fn selection_box(state: &AppState, ids: &[NodeId], modifier: &Modifier) -> (glam::Vec3, glam::Vec3) {
+    let (mut lo, mut hi) = (glam::Vec3::splat(f32::INFINITY), glam::Vec3::splat(f32::NEG_INFINITY));
+    for id in ids {
+        let Some(node) = state.scene.node(*id) else { continue };
+        let at = insert_index(node, modifier);
+        let input = match at.checked_sub(1) {
+            Some(prev) => state.scene.evaluated(*id, Some(prev)).value.mesh.clone(),
+            None => node.object.display_output(),
+        };
+        let m = state.scene.object_matrix(*id);
+        for v in input.vertices() {
+            let w = m.transform_point3(v.position);
+            lo = lo.min(w);
+            hi = hi.max(w);
+        }
+    }
+    if lo.x > hi.x {
+        return (glam::Vec3::ZERO, glam::Vec3::ZERO);
+    }
+    (lo, hi)
+}
+
+/// The one selected object's active stack entry, when it is an Edit Poly
+/// modifier: (node, entry).
+fn active_edit_poly(state: &AppState) -> Option<(NodeId, usize)> {
+    let mut sel = state.selection.iter();
+    let id = *sel.next()?;
+    if sel.next().is_some() {
+        return None;
+    }
+    let node = state.scene.node(id)?;
+    let index = node.active_entry?;
+    matches!(node.modifiers.get(index)?.modifier, Modifier::EditPoly { .. }).then_some((id, index))
+}
+
+/// The sub-object selection passed up the stack into entry `index`.
+fn passed_selection(state: &AppState, id: NodeId, index: usize) -> Option<(SubLevel, Vec<u32>)> {
+    let below = index.checked_sub(1)?;
+    state.scene.evaluated(id, Some(below)).value.selection.clone()
+}
+
+fn mode_of_level(l: SubLevel) -> SelectionMode {
+    match l {
+        SubLevel::Vertex => SelectionMode::Vertex,
+        SubLevel::Edge => SelectionMode::Edge,
+        SubLevel::Border => SelectionMode::Border,
+        SubLevel::Face => SelectionMode::Face,
+        SubLevel::Element => SelectionMode::Element,
+    }
+}
+
+/// Whether a selection of level `l` is one at `mode` (Edge / Border and
+/// Polygon / Element keep each other's selection, as the levels do).
+fn same_level(mode: SelectionMode, l: SubLevel) -> bool {
+    match mode {
+        SelectionMode::Vertex => l == SubLevel::Vertex,
+        SelectionMode::Edge | SelectionMode::Border => matches!(l, SubLevel::Edge | SubLevel::Border),
+        SelectionMode::Face | SelectionMode::Element => matches!(l, SubLevel::Face | SubLevel::Element),
+        SelectionMode::Object => false,
+    }
+}
+
+/// The Edit Poly entry whose Use Stack Selection is on, while it is the
+/// active entry at a sub-object level: (node, entry).
+pub fn stack_selection_lock(state: &AppState) -> Option<(NodeId, usize)> {
+    if state.selection_mode == SelectionMode::Object {
+        return None;
+    }
+    let (id, index) = active_edit_poly(state)?;
+    matches!(state.scene.node(id)?.modifiers[index].modifier, Modifier::EditPoly { use_stack_selection: true, .. }).then_some((id, index))
+}
+
+/// Use Stack Selection: the sub-object selection becomes the one passed up
+/// the stack (empty at a level it was not made at).
+pub fn impose_stack_selection(state: &mut AppState) {
+    let Some((id, index)) = stack_selection_lock(state) else { return };
+    let mode = state.selection_mode;
+    let ids = passed_selection(state, id, index).filter(|(l, _)| same_level(mode, *l)).map(|(_, ids)| ids).unwrap_or_default();
+    let mut current: Vec<u32> = crate::execute::selected_ids_raw(state).into_iter().filter(|(n, _)| *n == id).flat_map(|(_, v)| v).collect();
+    current.sort_unstable();
+    let mut want = ids.clone();
+    want.sort_unstable();
+    want.dedup();
+    if current != want {
+        crate::execute::set_sub_selection(state, mode, vec![(id, ids)]);
+    }
+}
+
+/// The commands that change a sub-object selection by hand (refused while
+/// an Edit Poly uses the stack selection).
+pub fn is_manual_sub_selection(cmd: &C) -> bool {
+    matches!(
+        cmd,
+        C::SelectSub { .. } | C::SelectAll | C::SelectNone | C::SelectInvert | C::GrowSelection | C::ShrinkSelection | C::SelectEdgeRing | C::SelectEdgeLoop
+            | C::SelectEdgeRingUp | C::SelectEdgeRingDown | C::SelectEdgeRingUpAdd | C::SelectEdgeRingDownAdd | C::SelectEdgeRingUpSubtract | C::SelectEdgeRingDownSubtract
+            | C::SelectEdgeLoopUp | C::SelectEdgeLoopDown | C::SelectEdgeLoopUpAdd | C::SelectEdgeLoopDownAdd | C::SelectEdgeLoopUpSubtract | C::SelectEdgeLoopDownSubtract
+            | C::ConvertSelection { .. }
+    )
 }

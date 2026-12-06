@@ -836,6 +836,17 @@ fn create_menu(ui: &mut egui::Ui, app: &mut LoomApp) {
                 ui.close_menu();
             }
         }
+        sub(ui, app, "Manipulators", |ui, app| {
+            for kind in [crate::HelperKind::Slider, crate::HelperKind::PlaneAngle, crate::HelperKind::ConeAngle] {
+                if ui.button(kind.label()).clicked() {
+                    app.helper_class = crate::HelperKind::class_of(kind);
+                    app.create_category = crate::Category::Helpers;
+                    app.panel_tab = crate::Tab::Create;
+                    app.start_create(Some(crate::CreateKind::Helper(kind)));
+                    ui.close_menu();
+                }
+            }
+        });
     });
     sub(ui, app, "Cameras", |ui, app| {
         // Turns on the creation tool: drag (Target) or click (Free) in a viewport.
@@ -1310,7 +1321,7 @@ pub const MODIFIERS_MENU: &[(&str, &[(&str, &str)])] = &[
         ("ProOptimizer", "ProOptimizer"), ("Smooth", "Smooth"), ("STL Check", "STL Check"), ("Symmetry", "Symmetry"), ("Tessellate", "Tessellate"), ("VertexPaint", "VertexPaint"),
         ("Vertex Weld", "Vertex Weld"),
     ]),
-    ("Conversion", &[("Turn To Mesh", "Turn To Mesh"), ("Turn To Poly", "Turn To Poly")]),
+    ("Conversion", &[("Turn To Mesh", "Turn To Mesh"), ("Turn To Patch", "Turn To Patch"), ("Turn To Poly", "Turn To Poly")]),
     ("Animation Modifiers", &[
         ("Flex", "Flex"), ("Linked XForm", "Linked XForm"), ("Melt", "Melt"), ("Morpher", "Morpher"), ("PathDeform", "PathDeform"), ("PathDeform (WSM)", "PathDeform (WSM)"),
         ("Skin", "Skin"), ("Skin Morph", "Skin Morph"), ("Skin Wrap", "Skin Wrap"), ("Skin Wrap Patch", "Skin Wrap Patch"), ("Spline IK Control", "Spline IK Control"),

@@ -580,9 +580,22 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                         }
                     }
                     // Select and Manipulate: radius / height handles of primitives.
-                    if app.state.manipulate && pointer.button_pressed(egui::PointerButton::Primary) && response.hovered() && app.transform_drag.is_none() {
-                        if let Some(m) = manipulators(app).into_iter().find(|m| projection.screen(m.handle).is_some_and(|sp| sp.distance(p) <= 8.0)) {
-                            app.manip_drag = Some(crate::ManipDrag { id: m.id, name: m.name, last: p, origin: m.origin, dir: m.dir, target: m.target });
+                    let slider_hit = (app.state.manipulate && pointer.button_pressed(egui::PointerButton::Primary) && response.hovered() && app.transform_drag.is_none() && is_active)
+                        .then(|| sliders(app).into_iter().find_map(|(id, m)| slider_part(&m, rect, p).map(|part| (id, part))))
+                        .flatten();
+                    if let Some((id, part)) = slider_hit {
+                        // The press is the slider's (it does not select).
+                        app.manip_drag = Some(crate::ManipDrag { id, name: ["Value", "Move", "Hide"][part as usize], last: p, origin: Vec3::ZERO, dir: Vec3::X, target: ManipTarget::Slider { part }, plane_up: None });
+                        app.state.undo.begin(["Slider Value", "Move Slider", "Show / Hide Slider"][part as usize]);
+                        if part == 2 {
+                            // Show / hide: a click.
+                            let hide = sliders(app).into_iter().find(|(i, _)| *i == id).is_some_and(|(_, m)| m.hide.get());
+                            let _ = app.dispatch(Command::SetParameter { id: id.0, name: "Hide".into(), value: if hide { 0.0 } else { 1.0 } });
+                        }
+                    }
+                    if slider_hit.is_none() && app.state.manipulate && pointer.button_pressed(egui::PointerButton::Primary) && response.hovered() && app.transform_drag.is_none() {
+                        if let Some(m) = manipulators(app).into_iter().find(|m| m.hits(&projection, p)) {
+                            app.manip_drag = Some(crate::ManipDrag { id: m.id, name: m.name, last: p, origin: m.origin, dir: m.dir, target: m.target, plane_up: m.plane_up });
                             app.state.undo.begin(m.name);
                         }
                     }
@@ -590,11 +603,41 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                         app.manip_drag = None;
                         app.state.undo.end();
                     }
-                    if let Some(md) = app.manip_drag.clone() {
+                    if let Some(md) = app.manip_drag.clone().filter(|d| matches!(d.target, ManipTarget::Slider { .. })) {
+                        if pointer.delta() != egui::Vec2::ZERO && is_active {
+                            if let Some((_, m)) = sliders(app).into_iter().find(|(i, _)| *i == md.id) {
+                                if md.target == (ManipTarget::Slider { part: 0 }) {
+                                    // The triangle follows the pointer along the bar.
+                                    let l = slider_layout(&m, rect);
+                                    let t = ((p.x - l.bar.0.x) / (l.bar.1.x - l.bar.0.x).max(1.0)).clamp(0.0, 1.0);
+                                    let v = m.minimum.get() + t * (m.maximum.get() - m.minimum.get());
+                                    let _ = app.dispatch(Command::SetParameter { id: md.id.0, name: "Value".into(), value: v as f64 });
+                                } else if md.target == (ManipTarget::Slider { part: 1 }) {
+                                    let d = p - md.last;
+                                    let _ = app.dispatch(Command::SetParameter { id: md.id.0, name: "X Position".into(), value: (m.x.get() + d.x / rect.width()) as f64 });
+                                    let _ = app.dispatch(Command::SetParameter { id: md.id.0, name: "Y Position".into(), value: (m.y.get() + d.y / rect.height()) as f64 });
+                                }
+                            }
+                            if let Some(md) = app.manip_drag.as_mut() {
+                                md.last = p;
+                            }
+                            ctx.request_repaint();
+                        }
+                    } else if let Some(md) = app.manip_drag.clone() {
                         if pointer.delta() != egui::Vec2::ZERO {
                             // Change by the pointer movement along the handle direction, in world units.
-                            if let (Some(a), Some(b)) = (projection.hit_plane(md.last, md.origin, projection.toward_viewer()), projection.hit_plane(p, md.origin, projection.toward_viewer())) {
-                                let delta = (b - a).dot(md.dir);
+                            // A ring of its own plane changes by the pointer's distance from its centre in that plane.
+                            let plane = md.plane_up.map_or(projection.toward_viewer(), |up| md.dir.cross(up));
+                            if let (Some(a), Some(b)) = (projection.hit_plane(md.last, md.origin, plane), projection.hit_plane(p, md.origin, plane)) {
+                                let delta = match (md.target, md.plane_up) {
+                                    // The swivel handle turns round its axis: the change is the angle in degrees.
+                                    (ManipTarget::Swivel { axis, .. } | ManipTarget::PlaneAngle { axis }, _) => {
+                                        let (u, v) = ((a - md.origin).normalize_or_zero(), (b - md.origin).normalize_or_zero());
+                                        u.cross(v).dot(axis).atan2(u.dot(v)).to_degrees()
+                                    }
+                                    (_, Some(_)) => b.distance(md.origin) - a.distance(md.origin),
+                                    _ => (b - a).dot(md.dir),
+                                };
                                 if delta.abs() > 0.0 {
                                     let _ = app.dispatch(manipulate_command(app, &md, delta));
                                 }
@@ -826,7 +869,13 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                                         anchor = hit.point;
                                         app.consume_snap_override();
                                     }
-                                    if kind == crate::HelperKind::Tape {
+                                    if kind == crate::HelperKind::Slider {
+                                        // The slider sits where the click is, in screen space.
+                                        let screen = [(p.x - rect.min.x) / rect.width(), (p.y - rect.min.y) / rect.height()];
+                                        if app.dispatch(Command::CreateManipulator { kind: "slider".into(), position: anchor.to_array(), view_rotation: [0.0, 0.0, 0.0, 1.0], distance: 0.0, screen }).is_ok() {
+                                            app.creation_finished();
+                                        }
+                                    } else if kind == crate::HelperKind::Tape {
                                         app.camera_create = crate::create_tool::CameraSession::begin_tape(app, anchor, basis.2);
                                     } else if kind.dragged() {
                                         app.helper_create = crate::create_tool::HelperSession::begin(app, kind, anchor, basis);
@@ -1544,6 +1593,11 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
             }
             if is_active {
                 crate::poly_modes::draw(&painter, app, &projection, hover_pos.filter(|h| rect.contains(*h)));
+            }
+            if is_active {
+                for (id, m) in sliders(app) {
+                    draw_slider(&painter, app, id, &m, rect, hover_pos);
+                }
             }
             if app.state.manipulate && is_active {
                 for m in manipulators(app) {
@@ -2439,6 +2493,16 @@ fn object_hits(app: &LoomApp, p: egui::Pos2, rect: egui::Rect, view: Mat4, proj:
     if let Some(i) = pick_shape(app, p, rect, view_proj) {
         return vec![i];
     }
+    // A Slider manipulator picks by its screen parts (in the active viewport).
+    if app.viewport_rects.get(app.state.active_viewport).is_some_and(|r| *r == rect) {
+        for (id, m) in sliders(app) {
+            if slider_part(&m, rect, p).is_some() || (m.hide.get() && slider_layout(&m, rect).label.distance(p) < 10.0) {
+                if let Some(i) = app.world_meshes().iter().position(|(n, _)| *n == id) {
+                    return vec![i];
+                }
+            }
+        }
+    }
     let local = p - rect.min;
     let (origin, dir) = loom_render::pick::screen_to_world_ray(Vec2::new(local.x, local.y), Vec2::new(rect.width(), rect.height()), view, proj);
     let wire = app.state.active().shading == loom_commands::Shading::Wireframe;
@@ -2447,7 +2511,7 @@ fn object_hits(app: &LoomApp, p: egui::Pos2, rect: egui::Rect, view: Mat4, proj:
         let mesh = app.drawn_mesh(i);
         if mesh.face_count() == 0 {
             // A line-drawn Dummy or atmospheric apparatus picks by its drawn lines.
-            if app.state.scene.node(*id).is_some_and(|n| matches!(n.object, loom_scene::ObjectKind::Dummy { .. } | loom_scene::ObjectKind::AtmosApparatus { .. })) {
+            if app.state.scene.node(*id).is_some_and(|n| matches!(n.object, loom_scene::ObjectKind::Dummy { .. } | loom_scene::ObjectKind::AtmosApparatus { .. } | loom_scene::ObjectKind::Manipulator(_))) {
                 let upp = crate::helper_overlay::units_per_px(view_proj, rect);
                 let t = loom_commands::helpers::helper_lines(&app.state, *id, &upp).into_iter().filter_map(|(a, b, _)| segment_hit(a, b, p, rect, view_proj, origin, dir)).min_by(f32::total_cmp);
                 if let Some(t) = t {
@@ -3134,6 +3198,40 @@ pub struct Manipulator {
     pub ring: Option<f32>,
     /// What a drag changes.
     pub target: ManipTarget,
+    /// The ring's plane, when it is not the default one round `dir`: the
+    /// ring is drawn in the plane of `dir` and this axis, it is picked along
+    /// its whole outline and a drag changes its radius in that plane.
+    pub plane_up: Option<Vec3>,
+    /// The tooltip shown while hovered (object, parameter and value);
+    /// None shows the name.
+    pub tip: Option<String>,
+}
+
+impl Manipulator {
+    /// The ring's points (world), when it has its own plane.
+    fn outline(&self) -> Option<Vec<Vec3>> {
+        let (up, r) = (self.plane_up?, self.ring?);
+        Some((0..=48).map(|i| {
+            let t = i as f32 / 48.0 * std::f32::consts::TAU;
+            self.origin + (self.dir * t.cos() + up * t.sin()) * r
+        }).collect())
+    }
+
+    /// Whether screen point `pos` is over the manipulator: its handle, or
+    /// anywhere on a ring of its own plane.
+    pub fn hits(&self, p: &Projection, pos: egui::Pos2) -> bool {
+        if p.screen(self.handle).is_some_and(|sp| sp.distance(pos) <= 8.0) {
+            return true;
+        }
+        let Some(pts) = self.outline() else { return false };
+        let pts: Vec<egui::Pos2> = pts.iter().filter_map(|w| p.screen(*w)).collect();
+        pts.windows(2).any(|w| {
+            let (a, b) = (w[0], w[1]);
+            let ab = b - a;
+            let t = ((pos - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
+            (a + ab * t).distance(pos) <= 5.0
+        })
+    }
 }
 
 /// What a manipulator drag changes.
@@ -3147,6 +3245,23 @@ pub enum ManipTarget {
     /// Influence; Value: the centre is the state's master value.
     Influence { reaction: u32, slave: u32, state: u32, per_unit: f32 },
     ReactionValue { reaction: u32, slave: u32, state: u32, per_unit: f32 },
+    /// A spotlight's or directional light's Hotspot / Falloff outline at
+    /// `distance` (object units) down the light; `scale` world units per
+    /// object unit. Spotlights' values are cone angles, directional ones
+    /// beam widths.
+    LightCone { spot: bool, distance: f32, scale: f32 },
+    /// Float parameter `name` of stack entry `index` of the node: a drag of
+    /// one world unit changes it by `per_unit`.
+    ModifierParam { index: u32, per_unit: f32 },
+    /// The Swivel Angle of IK chain `chain` (HI solver): the handle turns
+    /// about the chain's root-to-goal axis `axis`.
+    Swivel { chain: u32, axis: Vec3 },
+    /// A Plane Angle manipulator's Angle: the lever turns about its local Z
+    /// (`axis`, world).
+    PlaneAngle { axis: Vec3 },
+    /// A Slider manipulator, in screen space: `part` 0 the value triangle,
+    /// 1 the move handle, 2 the show / hide handle.
+    Slider { part: u8 },
 }
 
 /// The command a manipulator drag of `delta` world units along its direction runs.
@@ -3164,6 +3279,34 @@ fn manipulate_command(app: &LoomApp, md: &crate::ManipDrag, delta: f32) -> Comma
             Command::SetReactionStateBlend { reaction, slave, state, strength: None, influence: Some((reach + delta / per_unit).max(1e-3)), falloff: None }
         }
         ManipTarget::ReactionValue { reaction, slave, state, per_unit } => Command::MoveReactionStates { reaction, slave, states: vec![state], master_delta: delta / per_unit, slave_delta: 0.0, value_scale: None },
+        ManipTarget::LightCone { spot, distance, scale } => {
+            let current = app.state.scene.node(md.id).and_then(|n| n.object.parameters().into_iter().find(|(n, _)| *n == md.name)).map_or(0.0, |(_, v)| match v {
+                loom_scene::ParamValue::Float(f) => f,
+                _ => 0.0,
+            });
+            // The outline's half size grows by the drag; the value follows it.
+            let half = if spot { distance * (current.min(179.0) * 0.5).to_radians().tan() } else { current * 0.5 };
+            let half = (half + delta / scale.max(1e-6)).max(1e-4);
+            let value = if spot { 2.0 * (half / distance.max(1e-6)).atan().to_degrees() } else { 2.0 * half };
+            Command::SetParameter { id: md.id.0, name: md.name.to_owned(), value: value as f64 }
+        }
+        ManipTarget::PlaneAngle { .. } => {
+            let current = app.state.scene.node(md.id).and_then(|n| n.object.parameters().into_iter().find(|(n, _)| *n == "Angle")).map_or(0.0, |(_, v)| v.as_f64() as f32);
+            Command::SetParameter { id: md.id.0, name: "Angle".into(), value: (current + delta) as f64 }
+        }
+        ManipTarget::Slider { .. } => unreachable!("sliders drag in screen space"),
+        ManipTarget::Swivel { chain, .. } => {
+            // `delta` is the turn in degrees about the axis.
+            let current = app.state.scene.ik_chains.iter().find(|c| c.id == chain).map_or(0.0, |c| c.swivel_deg);
+            Command::SetIkChainParameter { chain, name: "Swivel Angle".into(), value: (current + delta) as f64 }
+        }
+        ManipTarget::ModifierParam { index, per_unit } => {
+            let current = app.state.scene.node(md.id).and_then(|n| n.modifiers.get(index as usize)).and_then(|s| s.modifier.parameters().into_iter().find(|(n, _)| *n == md.name)).map_or(0.0, |(_, v)| match v {
+                loom_scene::ParamValue::Float(f) => f,
+                _ => 0.0,
+            });
+            Command::SetModifierParameter { index, name: md.name.to_owned(), value: (current + delta * per_unit) as f64 }
+        }
     }
 }
 
@@ -3187,7 +3330,7 @@ pub fn manipulators(app: &LoomApp) -> Vec<Manipulator> {
             match name {
                 "Radius" | "Radius 1" | "Radius 2" => {
                     let r = world.transform_vector3(Vec3::X * v).length();
-                    out.push(Manipulator { id, name, handle: origin + xa * r, origin, dir: xa, ring: Some(r), target: ManipTarget::Param });
+                    out.push(Manipulator { id, name, handle: origin + xa * r, origin, dir: xa, ring: Some(r), target: ManipTarget::Param, plane_up: None, tip: None });
                 }
                 "Height" => height = Some(v),
                 _ => {}
@@ -3195,11 +3338,243 @@ pub fn manipulators(app: &LoomApp) -> Vec<Manipulator> {
         }
         if let Some(h) = height {
             let top = world.transform_point3(Vec3::Z * h);
-            out.push(Manipulator { id, name: "Height", handle: top, origin, dir: za, ring: None, target: ManipTarget::Param });
+            out.push(Manipulator { id, name: "Height", handle: top, origin, dir: za, ring: None, target: ManipTarget::Param, plane_up: None, tip: None });
         }
         reaction_manipulators(app, id, &mut out);
+        light_manipulators(app, id, &mut out);
+        helper_manipulators(app, id, &mut out);
     }
+    uvw_map_manipulators(app, &mut out);
+    swivel_manipulators(app, &mut out);
     out
+}
+
+/// A selected Plane Angle manipulator: its lever's handle turns round the
+/// pivot in the local XY plane. A selected Cone Angle manipulator: its base
+/// outline widens or narrows the cone.
+fn helper_manipulators(app: &LoomApp, id: loom_scene::NodeId, out: &mut Vec<Manipulator>) {
+    let Some(node) = app.state.scene.node(id) else { return };
+    let loom_scene::ObjectKind::Manipulator(m) = &node.object else { return };
+    let world = app.state.scene.world_matrix(id);
+    let tip = Some(format!("{} Angle: {:.1}", node.name, m.value.get()));
+    match m.kind {
+        loom_scene::ManipKind::PlaneAngle => {
+            let origin = world.w_axis.truncate();
+            let a = m.value.get().to_radians();
+            let lever = world.transform_vector3(Vec3::new(-a.sin(), a.cos(), 0.0) * m.distance.get());
+            let r = lever.length();
+            if r < 1e-4 {
+                return;
+            }
+            let axis = world.z_axis.truncate().normalize_or_zero();
+            let dir = lever / r;
+            out.push(Manipulator { id, name: "Angle", handle: origin + lever, origin, dir, ring: Some(r), target: ManipTarget::PlaneAngle { axis }, plane_up: Some(axis.cross(dir)), tip });
+        }
+        loom_scene::ManipKind::ConeAngle => {
+            let d = m.distance.get().max(1e-3);
+            let half = d * (m.value.get().min(179.0) * 0.5).to_radians().tan();
+            let xa = world.x_axis.truncate();
+            let scale = xa.length();
+            let origin = world.transform_point3(Vec3::new(0.0, 0.0, -d));
+            let (x, y) = (xa.normalize_or_zero(), world.y_axis.truncate().normalize_or_zero());
+            out.push(Manipulator { id, name: "Angle", handle: origin + x * half * scale, origin, dir: x, ring: Some(half * scale), target: ManipTarget::LightCone { spot: true, distance: d, scale }, plane_up: Some(y), tip });
+        }
+        loom_scene::ManipKind::Slider => {}
+    }
+}
+
+/// A Slider manipulator's screen parts in viewport `rect`: the label's
+/// place, the move square, the show / hide circle's centre, the bar's ends
+/// and the value triangle's tip.
+pub struct SliderLayout {
+    pub label: egui::Pos2,
+    pub mover: egui::Rect,
+    pub toggle: egui::Pos2,
+    pub bar: (egui::Pos2, egui::Pos2),
+    pub triangle: egui::Pos2,
+}
+
+pub fn slider_layout(m: &loom_scene::ManipHelper, rect: egui::Rect) -> SliderLayout {
+    let o = rect.min + egui::vec2(m.x.get() * rect.width(), m.y.get() * rect.height());
+    let row = o.y + 18.0;
+    let start = o.x + 30.0;
+    let (lo, hi) = (m.minimum.get(), m.maximum.get());
+    let t = if (hi - lo).abs() > 1e-9 { ((m.value.get() - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 };
+    SliderLayout {
+        label: o,
+        mover: egui::Rect::from_center_size(egui::pos2(o.x + 5.0, row), egui::vec2(9.0, 9.0)),
+        toggle: egui::pos2(o.x + 18.0, row),
+        bar: (egui::pos2(start, row), egui::pos2(start + m.width.get(), row)),
+        triangle: egui::pos2(start + t * m.width.get(), row + 2.0),
+    }
+}
+
+/// The slider part under `p` (0 triangle / bar, 1 move, 2 show / hide).
+pub fn slider_part(m: &loom_scene::ManipHelper, rect: egui::Rect, p: egui::Pos2) -> Option<u8> {
+    let l = slider_layout(m, rect);
+    if l.mover.expand(2.0).contains(p) {
+        return Some(1);
+    }
+    if l.toggle.distance(p) <= 6.0 {
+        return Some(2);
+    }
+    if m.hide.get() {
+        return None;
+    }
+    let near_bar = p.x >= l.bar.0.x - 6.0 && p.x <= l.bar.1.x + 6.0 && (p.y - l.bar.0.y).abs() <= 9.0;
+    near_bar.then_some(0)
+}
+
+/// The visible Slider manipulators (they show in the active viewport).
+pub fn sliders(app: &LoomApp) -> Vec<(loom_scene::NodeId, loom_scene::ManipHelper)> {
+    app.state
+        .scene
+        .nodes()
+        .filter(|n| app.state.is_visible(n))
+        .filter_map(|n| match &n.object {
+            loom_scene::ObjectKind::Manipulator(m) if m.kind == loom_scene::ManipKind::Slider => Some((n.id, (**m).clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn draw_slider(painter: &egui::Painter, app: &LoomApp, id: loom_scene::NodeId, m: &loom_scene::ManipHelper, rect: egui::Rect, hover: Option<egui::Pos2>) {
+    let l = slider_layout(m, rect);
+    let selected = app.state.selection.contains(&id);
+    let wire = app.state.scene.node(id).map_or([0, 200, 90], |n| n.wire_color);
+    let base = if app.state.manipulate { egui::Color32::from_rgb(0, 200, 90) } else if selected { egui::Color32::WHITE } else { egui::Color32::from_rgb(wire[0], wire[1], wire[2]) };
+    let hot = |part: u8| app.state.manipulate && (hover.is_some_and(|h| slider_part(m, rect, h) == Some(part)) || app.manip_drag.as_ref().is_some_and(|d| d.id == id && d.target == ManipTarget::Slider { part }));
+    let col = |part: u8| if hot(part) { egui::Color32::from_rgb(255, 0, 0) } else { base };
+    let font = egui::FontId::proportional(11.0);
+    let text = if m.hide.get() { m.label.clone() } else { format!("{}  {:.2}", m.label, m.value.get()) };
+    painter.text(l.label, egui::Align2::LEFT_TOP, text, font, base);
+    painter.rect_stroke(l.mover, 0.0, egui::Stroke::new(1.0_f32, col(1)), egui::StrokeKind::Middle);
+    painter.circle_stroke(l.toggle, 4.0, egui::Stroke::new(1.0_f32, col(2)));
+    if !m.hide.get() {
+        painter.line_segment([l.bar.0, l.bar.1], egui::Stroke::new(1.5_f32, base));
+        let t = l.triangle;
+        painter.add(egui::Shape::convex_polygon(vec![t, egui::pos2(t.x - 5.0, t.y + 8.0), egui::pos2(t.x + 5.0, t.y + 8.0)], col(0), egui::Stroke::NONE));
+    }
+}
+
+/// The Swivel Angle of each HI / IK Limb solver chain whose goal is selected: a
+/// handle at the chain's middle joint on a circle round the root-to-goal
+/// axis; dragging it round the circle turns the solver plane.
+fn swivel_manipulators(app: &LoomApp, out: &mut Vec<Manipulator>) {
+    let scene = &app.state.scene;
+    for chain in &scene.ik_chains {
+        if !matches!(chain.solver, loom_scene::ik::IkSolver::HI | loom_scene::ik::IkSolver::Limb) || !app.state.selection.contains(&chain.goal) {
+            continue;
+        }
+        // The joint after the root along the chain.
+        let mut joint = chain.end;
+        while let Some(p) = scene.node(joint).and_then(|n| n.parent) {
+            if p == chain.start {
+                break;
+            }
+            joint = p;
+        }
+        let root = scene.world_matrix(chain.start).w_axis.truncate();
+        let goal = scene.world_matrix(chain.goal).w_axis.truncate();
+        let elbow = scene.world_matrix(joint).w_axis.truncate();
+        let axis = (goal - root).normalize_or_zero();
+        if axis == Vec3::ZERO {
+            continue;
+        }
+        let centre = root + axis * (elbow - root).dot(axis);
+        let off = elbow - centre;
+        let (dir, r) = if off.length() > 1e-3 { (off.normalize(), off.length()) } else { (axis.any_orthonormal_vector(), (goal - root).length() * 0.25) };
+        let node = scene.node(chain.goal).map_or(String::new(), |n| n.name.clone());
+        out.push(Manipulator {
+            id: chain.goal,
+            name: "Swivel Angle",
+            handle: centre + dir * r,
+            origin: centre,
+            dir,
+            ring: Some(r.max(1e-3)),
+            target: ManipTarget::Swivel { chain: chain.id, axis },
+            plane_up: Some(axis.cross(dir)),
+            tip: Some(format!("{node} Swivel Angle: {:.1}", chain.swivel_deg)),
+        });
+    }
+}
+
+/// A float parameter's value for a tooltip.
+fn float_of(params: Vec<(&'static str, loom_scene::ParamValue)>, name: &str) -> f32 {
+    params.into_iter().find(|(n, _)| *n == name).map_or(0.0, |(_, v)| match v {
+        loom_scene::ParamValue::Float(f) => f,
+        _ => 0.0,
+    })
+}
+
+/// A selected spotlight's or directional light's Hotspot and Falloff
+/// outlines where the viewport draws them (at the target distance down the
+/// light): dragging one changes its value, the two constraining each other
+/// as their spinners do.
+fn light_manipulators(app: &LoomApp, id: loom_scene::NodeId, out: &mut Vec<Manipulator>) {
+    let scene = &app.state.scene;
+    let Some(node) = scene.node(id) else { return };
+    let loom_scene::ObjectKind::Light(l) = &node.object else { return };
+    if !l.light_type.aims() || l.photometric.is_some() {
+        return;
+    }
+    let spot = l.light_type == loom_scene::light::LightType::Spot;
+    let world = scene.world_matrix(id);
+    let distance = loom_scene::light::target_distance(scene, id).unwrap_or(loom_scene::light::DEFAULT_TARGET_DISTANCE).max(1e-3);
+    let xa = world.x_axis.truncate();
+    let scale = xa.length();
+    let (x, y) = (xa.normalize_or_zero(), world.y_axis.truncate().normalize_or_zero());
+    let origin = world.transform_point3(Vec3::new(0.0, 0.0, -distance));
+    for (name, value) in [("Hotspot", l.hotspot.get()), ("Falloff", l.falloff.get())] {
+        let half = if spot { distance * (value.min(179.0) * 0.5).to_radians().tan() } else { value * 0.5 };
+        let r = half * scale;
+        out.push(Manipulator {
+            id,
+            name,
+            handle: origin + x * r,
+            origin,
+            dir: x,
+            ring: Some(r),
+            target: ManipTarget::LightCone { spot, distance, scale },
+            plane_up: Some(y),
+            tip: Some(format!("{} {name}: {value:.1}", node.name)),
+        });
+    }
+}
+
+/// The active UVW Map entry of the one object in the Modify panel (Planar
+/// or Box, Real-World Map Size off): handles on the gizmo's width and length
+/// edges change Width / Length (the edge follows the pointer), the small
+/// circles beside them U Tile / V Tile (one gizmo width or length of drag
+/// per tile).
+fn uvw_map_manipulators(app: &LoomApp, out: &mut Vec<Manipulator>) {
+    if app.state.selection.len() != 1 {
+        return;
+    }
+    let Some(id) = app.state.selection.iter().next().copied() else { return };
+    let Some(node) = app.state.scene.node(id) else { return };
+    let Some(index) = node.active_entry else { return };
+    let Some(slot) = node.modifiers.get(index) else { return };
+    let loom_scene::Modifier::UVWMap { projection, length, width, height, real_world, gizmo, .. } = &slot.modifier else { return };
+    if real_world.get() || !matches!(projection.get(), 0 | 4) {
+        return;
+    }
+    let m = app.state.scene.object_matrix(id) * gizmo.matrix();
+    let (w, l) = (width.get() * 0.5, length.get() * 0.5);
+    // A box's handles sit on its top face.
+    let z = if projection.get() == 4 { height.get() * 0.5 } else { 0.0 };
+    let (xs, ys) = (m.x_axis.truncate().length().max(1e-6), m.y_axis.truncate().length().max(1e-6));
+    let (x, y) = (m.x_axis.truncate() / xs, m.y_axis.truncate() / ys);
+    let at = |p: Vec3| m.transform_point3(p);
+    let index = index as u32;
+    let params = slot.modifier.parameters();
+    let tip = |name: &str| Some(format!("{} {name}: {:.3}", node.name, float_of(params.clone(), name)));
+    // The edge moves with the pointer: the size changes by twice the drag.
+    out.push(Manipulator { id, name: "Width", handle: at(Vec3::new(w, 0.0, z)), origin: at(Vec3::new(0.0, 0.0, z)), dir: x, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 2.0 / xs }, plane_up: None, tip: tip("Width") });
+    out.push(Manipulator { id, name: "Length", handle: at(Vec3::new(0.0, l, z)), origin: at(Vec3::new(0.0, 0.0, z)), dir: y, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 2.0 / ys }, plane_up: None, tip: tip("Length") });
+    let gap = 0.15;
+    out.push(Manipulator { id, name: "U Tile", handle: at(Vec3::new(w * (1.0 + gap), -l * 0.5, z)), origin: at(Vec3::new(w, -l * 0.5, z)), dir: x, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 1.0 / (width.get().max(1e-4) * xs) }, plane_up: None, tip: tip("U Tile") });
+    out.push(Manipulator { id, name: "V Tile", handle: at(Vec3::new(-w * 0.5, l * (1.0 + gap), z)), origin: at(Vec3::new(-w * 0.5, l, z)), dir: y, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 1.0 / (length.get().max(1e-4) * ys) }, plane_up: None, tip: tip("V Tile") });
 }
 
 /// The Influence and Reaction Value manipulators of slave node `id`.
@@ -3233,8 +3608,8 @@ fn reaction_manipulators(app: &LoomApp, id: loom_scene::NodeId, out: &mut Vec<Ma
                 let b = s.blend_of(i);
                 let reach = if b.influence > 0.0 { b.influence } else { span } * per_unit;
                 let (reaction, slave, state) = (ri as u32, si as u32, i as u32);
-                out.push(Manipulator { id, name: "Influence", handle: centre + dir * reach, origin: centre, dir, ring: Some(reach), target: ManipTarget::Influence { reaction, slave, state, per_unit } });
-                out.push(Manipulator { id, name: "Reaction Value", handle: centre, origin: centre, dir, ring: None, target: ManipTarget::ReactionValue { reaction, slave, state, per_unit } });
+                out.push(Manipulator { id, name: "Influence", handle: centre + dir * reach, origin: centre, dir, ring: Some(reach), target: ManipTarget::Influence { reaction, slave, state, per_unit }, plane_up: None, tip: None });
+                out.push(Manipulator { id, name: "Reaction Value", handle: centre, origin: centre, dir, ring: None, target: ManipTarget::ReactionValue { reaction, slave, state, per_unit }, plane_up: None, tip: None });
             }
         }
     }
@@ -3242,13 +3617,35 @@ fn reaction_manipulators(app: &LoomApp, id: loom_scene::NodeId, out: &mut Vec<Ma
 
 fn draw_manipulator(painter: &egui::Painter, p: &Projection, m: &Manipulator, hover: Option<egui::Pos2>, dragging: bool) {
     let Some(hp) = p.screen(m.handle) else { return };
-    let hot = dragging || hover.is_some_and(|h| h.distance(hp) <= 8.0);
+    let hot = dragging || hover.is_some_and(|h| m.hits(p, h));
     let idle = match m.target {
-        ManipTarget::Param => egui::Color32::from_rgb(0, 200, 90),
+        ManipTarget::Param | ManipTarget::LightCone { .. } | ManipTarget::ModifierParam { .. } | ManipTarget::Swivel { .. } | ManipTarget::PlaneAngle { .. } | ManipTarget::Slider { .. } => egui::Color32::from_rgb(0, 200, 90),
         ManipTarget::Influence { .. } => egui::Color32::from_rgb(230, 210, 40),
         ManipTarget::ReactionValue { .. } => egui::Color32::from_rgb(110, 190, 255),
     };
     let color = if hot { egui::Color32::from_rgb(255, 0, 0) } else { idle };
+    let tip = m.tip.as_deref().unwrap_or(m.name);
+    if let Some(pts) = m.outline() {
+        // A ring of its own plane (light cones): the whole outline is the handle.
+        let pts: Vec<egui::Pos2> = pts.iter().filter_map(|w| p.screen(*w)).collect();
+        painter.add(egui::Shape::line(pts, egui::Stroke::new(if hot { 2.0 } else { 1.0_f32 }, color)));
+        if hot {
+            painter.text(egui::pos2(hp.x + 8.0, hp.y - 8.0), egui::Align2::LEFT_BOTTOM, tip, egui::FontId::proportional(11.0), color);
+        }
+        return;
+    }
+    if matches!(m.target, ManipTarget::ModifierParam { .. }) {
+        // UVW Map: the edges' handles are squares on the gizmo, the tiling ones small circles beside it.
+        if m.name.ends_with("Tile") {
+            painter.circle_stroke(hp, 4.5, egui::Stroke::new(1.5_f32, color));
+        } else {
+            painter.rect_filled(egui::Rect::from_center_size(hp, egui::vec2(8.0, 8.0)), 1.0, color);
+        }
+        if hot {
+            painter.text(egui::pos2(hp.x + 8.0, hp.y - 8.0), egui::Align2::LEFT_BOTTOM, tip, egui::FontId::proportional(11.0), color);
+        }
+        return;
+    }
     let circle = |a: Vec3, b: Vec3, r: f32| {
         let pts: Vec<egui::Pos2> = (0..=48)
             .filter_map(|i| {

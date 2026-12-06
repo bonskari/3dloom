@@ -835,6 +835,8 @@ commands! {
     CopyModifierToClipboard => "Copy Modifier To Clipboard", Loom, "Copy stack entry `index` to the modifier clipboard." { index: u32 };
     PasteModifier => "Paste Modifier", Loom, "Paste the modifier clipboard onto the selected objects (as a copy or `instance`)." { instance: bool };
     RenameModifier => "Rename Modifier", Loom, "Rename a stack entry." { index: u32, name: String };
+    GetStackSelection => "Get Stack Selection", Loom, "Edit Poly modifier > Selection > Get Stack Selection: the sub-object selection becomes the one passed up the stack to the active Edit Poly (at its level; nothing selected when none is passed).";
+    UseStackSelectionToggle => "Use Stack Selection", Loom, "Edit Poly modifier > Selection > Use Stack Selection: the active Edit Poly uses the sub-object selection passed up the stack and refuses selecting by hand.";
     SelectStackEntry => "Select Stack Entry", Loom, "Make a stack entry current (null = the base object); its rollouts show." { index: Option<u32> };
     SetModifierParameter => "Set Modifier Parameter", Loom, "Set a modifier's rollout value by name; instanced entries edit their source." { index: u32, name: String, value: f64 };
     ModifierSubobjectLevel => "Modifier Sub-object Level", Loom, "Enter a modifier's sub-object level (1-based per its list, 0 = top)." { index: u32, level: u32 };
@@ -854,6 +856,7 @@ commands! {
     DeleteModifierSet => "Delete Modifier Set", Loom, "Configure Modifier Sets > Delete: drop the saved set `name` (no undo, as in the reference)." { name: String };
     ConfigureModifierSetsDialog => "Configure Modifier Sets Dialog", MainUI, "Open the Configure Modifier Sets dialog.";
     PickModifierNode => "Pick Modifier Node", Loom, "Linked XForm > Pick Control Object / Preserve > Pick Original: the node stack entry `index` follows or references." { index: u32, node: u64 };
+    UsePivotPointsToggle => "Use Pivot Points Toggle", Loom, "Modifier List > Use Pivot Points (several objects selected): on, a modifier added works about each object's pivot; off, one modifier works about the selection's centre across all of them.";
     ShowAllSetsInListToggle => "Show All Sets in List Toggle", Loom, "Configure Modifier Sets menu > Show All Sets in List: the Modifier List groups the modifiers under each modifier set's name.";
     ModifierSetButtonsToggle => "Modifier Set Buttons Toggle", Loom, "Show / hide the modifier button set.";
     SwitchToControlPointLevel => "Switch To Control Point Level", FFD, "FFD: enter the Control Points level of the active FFD entry (Alt+Shift+C).";
@@ -1972,6 +1975,8 @@ commands! {
     BoneApplyGradient => "Bone Apply Gradient", Loom, "Bone Tools > Bone Editing Tools > Apply Gradient: colour the selected chain from `start` at its highest parent to `end` at its last child." { start: [u8; 3], end: [u8; 3] };
     CreateHelper => "Create Helper", Loom, "Helpers > Dummy / Point / Protractor / Compass / Grid / Atmospheric Apparatus / Camera Match CamPoint / Assembly Heads Luminaire (or an IK goal): kind \"dummy\", \"point\", \"campoint\", \"luminaire\" (size = its box; lights linked below it take its Dimmer and Filter Color), \"protractor\", \"compass\" (size = radius), \"grid\" (size = length and width), Atmospheric Apparatus \"boxgizmo\" / \"spheregizmo\" / \"cylgizmo\" (size = every dimension), \"ikgoal\"." { kind: String, position: [f32; 3], size: f32 };
     CreateTape => "Create Tape", Loom, "Helpers > Tape: Tape## at position and Tape##.Target at target; returns id and target." { position: [f32; 3], target: [f32; 3] };
+    CreateManipulator => "Create Manipulator", Loom, "Create > Helpers > Manipulators: `kind` slider, plane angle or cone angle. A Plane Angle / Cone Angle stands at `position` turned as the view it is dragged in (`view_rotation`, a quaternion x, y, z, w: its lever along the view's up, its cone pointing away from the viewer), `distance` long; a Slider sits at `screen` (fractions of the viewport, from the top left)." { kind: String, position: [f32; 3], view_rotation: [f32; 4], distance: f32, screen: [f32; 2] };
+    SetManipulatorLabel => "Set Manipulator Label", Loom, "Slider manipulator > Parameters > Label: the name the slider shows in the viewport." { id: u64, label: String };
     HelperReadout => "Helper Readout", Loom, "A Tape's Length and World Space Angles (to X/Y/Z axis, to XY/YZ/ZX plane) or a Protractor's object names and Angle." { id: u64 };
     ProtractorPickObject => "Protractor Pick Object", Loom, "Protractor > Pick Object 1 / 2: the next clicked object (which 1 or 2)." { which: u32 };
     SetProtractorObject => "Set Protractor Object", Loom, "Set a protractor's object 1 or 2 (null clears it)." { id: u64, which: u32, object: Option<u64> };

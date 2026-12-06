@@ -667,14 +667,23 @@ impl HelperSession {
         let label = format!("Create {}", kind.label());
         app.state.undo.begin(&label);
         // A click without a drag keeps the default size (a Dummy's 10 units).
-        let r = app.dispatch(Command::CreateHelper { kind: kind.api_name().into(), position: anchor.to_array(), size: kind.default_size() });
+        let r = if matches!(kind, crate::HelperKind::PlaneAngle | crate::HelperKind::ConeAngle) {
+            // Turned as the view: the lever along its up, the cone pointing away.
+            let view = app.camera_for(app.state.active_viewport).view_matrix();
+            let (_, rot, _) = view.inverse().to_scale_rotation_translation();
+            app.dispatch(Command::CreateManipulator { kind: kind.api_name().into(), position: anchor.to_array(), view_rotation: rot.to_array(), distance: 0.0, screen: [0.0, 0.0] })
+        } else {
+            app.dispatch(Command::CreateHelper { kind: kind.api_name().into(), position: anchor.to_array(), size: kind.default_size() })
+        };
         let Some(node) = r.ok().and_then(|v| v["node"].as_u64()).map(NodeId) else {
             app.state.undo.end();
             return None;
         };
-        // Local Z along the construction plane normal.
-        let e = glam::Quat::from_rotation_arc(Vec3::Z, basis.2).to_euler(glam::EulerRot::XYZ);
-        let _ = app.dispatch(Command::SetTransform { id: node.0, position: None, rotation_deg: Some([e.0.to_degrees(), e.1.to_degrees(), e.2.to_degrees()]), scale: None });
+        if !matches!(kind, crate::HelperKind::PlaneAngle | crate::HelperKind::ConeAngle) {
+            // Local Z along the construction plane normal.
+            let e = glam::Quat::from_rotation_arc(Vec3::Z, basis.2).to_euler(glam::EulerRot::XYZ);
+            let _ = app.dispatch(Command::SetTransform { id: node.0, position: None, rotation_deg: Some([e.0.to_degrees(), e.1.to_degrees(), e.2.to_degrees()]), scale: None });
+        }
         Some(Self { kind, node, anchor, basis, height_from: None })
     }
 
@@ -725,6 +734,8 @@ impl HelperSession {
                 self.set(app, "Length", (corner - self.anchor).dot(gy).abs());
             }
             crate::HelperKind::Compass => self.set(app, "Radius", d.length()),
+            // Plane Angle / Cone Angle: Distance is the length of the drag.
+            crate::HelperKind::PlaneAngle | crate::HelperKind::ConeAngle => self.set(app, "Distance", d.length()),
             // Dummy: a cube about the press, its half width to the pointer.
             crate::HelperKind::Dummy => {
                 let half = d.dot(self.basis.0).abs().max(d.dot(self.basis.1).abs());

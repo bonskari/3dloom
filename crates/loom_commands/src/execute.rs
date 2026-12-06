@@ -39,7 +39,16 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
     let undo_cmd = undo_cmd || matches!(cmd, Command::OpenFile { .. } | Command::ResetFile | Command::Fetch);
     let sel_before = (outer && !undo_cmd).then(|| crate::sel_undo::snap(state));
     state.sync_pick_order();
-    let r = execute_inner(state, cmd);
+    // An Edit Poly using the stack selection refuses selecting by hand.
+    let manual = crate::stack::is_manual_sub_selection(&cmd);
+    let r = if manual && crate::stack::stack_selection_lock(state).is_some() {
+        Err("Use Stack Selection is on: the selection is the one passed up the stack".into())
+    } else {
+        execute_inner(state, cmd)
+    };
+    if r.is_ok() && crate::stack::stack_selection_lock(state).is_some() {
+        crate::stack::impose_stack_selection(state);
+    }
     state.sync_pick_order();
     crate::sel_undo::leave(state);
     // Axis constraints are kept separately at object and sub-object level.
@@ -743,7 +752,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         | C::RenameModifier { .. } | C::SelectStackEntry { .. } | C::SetModifierParameter { .. } | C::ModifierSubobjectLevel { .. } | C::ShowEndResultToggle | C::PinStackToggle
         | C::MakeUnique | C::MakeUniqueDialog | C::MakeUniqueShared | C::InstanceModifier { .. } | C::CollapseTo { .. } | C::CollapseAll | C::ConfigureModifierSets { .. } | C::SaveModifierSet { .. } | C::DeleteModifierSet { .. } | C::ModifierSetButtonsToggle
         | C::PickModifierNode { .. } | C::SwitchToControlPointLevel | C::SwitchToLatticeLevel | C::SwitchToSetVolumeLevel | C::SwitchToTopLevel | C::SelectControlPoints { .. }
-        | C::ResetLattice | C::ConformToShape | C::SetNumberOfPoints { .. } | C::VertexPaintBrushToggle | C::VertexPaintStroke { .. } => crate::stack::execute(state, cmd),
+        | C::ResetLattice | C::ConformToShape | C::SetNumberOfPoints { .. } | C::VertexPaintBrushToggle | C::VertexPaintStroke { .. } | C::GetStackSelection | C::UseStackSelectionToggle => crate::stack::execute(state, cmd),
         C::AttachSpline | C::AttachMultipleSpline | C::BreakVerticesSpline | C::ChamferVertexSpline | C::CloseSpline | C::ConnectSpline | C::CreateLineSpline | C::CycleVerticesSpline
         | C::DeleteSegmentSpline | C::DeleteSplineSpline | C::DeleteVertexSpline | C::DetachSegmentSpline | C::DetachSplineSpline | C::DivideSpline | C::ExplodeSpline | C::FilletSpline
         | C::FuseVerticesSpline | C::HideSpline | C::UnhideAllSpline | C::InsertSelectionSpline | C::MakeFirstSpline | C::MirrorBothSpline | C::MirrorHorizontallySpline | C::MirrorVerticallySpline
@@ -1460,6 +1469,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
             Ok(json!({ "shading": shading.label(), "edged_faces": vp.edged_faces }))
         }
         C::ShowAllSetsInListToggle => toggle(&mut state.show_all_sets_in_list, "show_all_sets_in_list"),
+        C::UsePivotPointsToggle => toggle(&mut state.use_pivot_points, "use_pivot_points"),
         C::XViewTest { test } => {
             state.xview.test = match test {
                 None => None,
@@ -3857,7 +3867,7 @@ fn execute_inner(state: &mut AppState, cmd: Command) -> Result<Value, String> {
         c @ (C::CreateBiped { .. } | C::SetBipedStructure { .. } | C::BipedFigureMode { .. } | C::BipedRootName { .. } | C::BipedCreateXtra { .. } | C::BipedDeleteXtra { .. } | C::BipedCreateOppositeXtra { .. } | C::BipedSetXtra { .. } | C::BipedPickXtraParent { .. } | C::BipedSaveFile { .. } | C::BipedLoadFile { .. }) => crate::biped::execute(state, c),
         c @ (C::BipedFootstepMode { .. } | C::BipedFootstepCreation { .. } | C::BipedCreateMultipleFootsteps { .. } | C::BipedAppendFootstep { .. } | C::BipedActivateFootsteps | C::BipedDeactivateFootsteps | C::BipedDeleteFootsteps) => crate::biped_footsteps::execute(state, c),
         c @ (C::CreateBoneChain { .. } | C::BoneTools | C::BoneOptions | C::BoneEditModeToggle | C::RefineBone { .. } | C::MirrorBones { .. } | C::ReassignRoot { .. } | C::DeleteBone { .. } | C::BoneToolsDelete { .. } | C::ConnectBones { .. } | C::CreateEndBone { .. } | C::SetBoneFins { .. } | C::BoneFinMode { .. } | C::BoneCopySettings | C::BonePasteSettings | C::BoneRealign | C::BoneResetStretch | C::BoneResetScale | C::BoneApplyGradient { .. } | C::CreateHelper { .. } | C::Dummy | C::HistoryIndependentIkSolver | C::HistoryDependentIkSolver | C::IkLimbSolver | C::SplineIkSolver | C::BonesIkChain | C::BonesIkAssignment { .. } | C::IkSolverToggle | C::IkChainFkSnap | C::IkChainIkSnap | C::IkChainSnapAction | C::IkTerminatorToggle | C::InteractiveIkToggle | C::SetIkObjectParameters { .. } | C::ApplyIk { .. } | C::CreateIkChain { .. } | C::SetIkChainParameter { .. } | C::PickSplineIkShape { .. }) => crate::rig::execute(state, c),
-        c @ (C::CreateTape { .. } | C::HelperReadout { .. } | C::ProtractorPickObject { .. } | C::SetProtractorObject { .. } | C::ActivateGridObject | C::ActivateHomeGrid | C::MeasureDistance | C::AlignGridToView | C::NudgeGridUp | C::NudgeGridDown) => crate::helpers::execute(state, c),
+        c @ (C::CreateTape { .. } | C::CreateManipulator { .. } | C::SetManipulatorLabel { .. } | C::HelperReadout { .. } | C::ProtractorPickObject { .. } | C::SetProtractorObject { .. } | C::ActivateGridObject | C::ActivateHomeGrid | C::MeasureDistance | C::AlignGridToView | C::NudgeGridUp | C::NudgeGridDown) => crate::helpers::execute(state, c),
         c if crate::anim_layers::handles(&c) => crate::anim_layers::execute(state, c),
         c if crate::steering::handles(&c) => crate::steering::execute(state, c),
         C::PropagateLayerAnswer { yes } => {

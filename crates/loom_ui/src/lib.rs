@@ -111,6 +111,8 @@ pub struct ManipDrag {
     pub origin: glam::Vec3,
     pub dir: glam::Vec3,
     pub target: crate::viewport_widget::ManipTarget,
+    /// The ring's plane axis (with `dir`) for a ring dragged by its radius.
+    pub plane_up: Option<glam::Vec3>,
 }
 
 /// Result of a Shift+drag on a gizmo, awaiting the Clone Options dialog.
@@ -176,6 +178,11 @@ pub enum HelperKind {
     BoxGizmo,
     SphereGizmo,
     CylGizmo,
+    /// Manipulators: a click places a Slider; Plane Angle and Cone Angle
+    /// are dragged out to their Distance.
+    Slider,
+    PlaneAngle,
+    ConeAngle,
 }
 
 impl HelperKind {
@@ -192,6 +199,9 @@ impl HelperKind {
             HelperKind::BoxGizmo => "boxgizmo",
             HelperKind::SphereGizmo => "spheregizmo",
             HelperKind::CylGizmo => "cylgizmo",
+            HelperKind::Slider => "slider",
+            HelperKind::PlaneAngle => "plane angle",
+            HelperKind::ConeAngle => "cone angle",
         }
     }
     pub fn label(self) -> &'static str {
@@ -207,6 +217,9 @@ impl HelperKind {
             HelperKind::BoxGizmo => "BoxGizmo",
             HelperKind::SphereGizmo => "SphereGizmo",
             HelperKind::CylGizmo => "CylGizmo",
+            HelperKind::Slider => "Slider",
+            HelperKind::PlaneAngle => "Plane Angle",
+            HelperKind::ConeAngle => "Cone Angle",
         }
     }
     pub fn default_size(self) -> f32 {
@@ -214,6 +227,7 @@ impl HelperKind {
             HelperKind::Dummy | HelperKind::Luminaire => 10.0,
             HelperKind::Point => 20.0,
             HelperKind::Grid | HelperKind::Tape | HelperKind::Protractor | HelperKind::Compass | HelperKind::CamPoint | HelperKind::BoxGizmo | HelperKind::SphereGizmo | HelperKind::CylGizmo => 0.0,
+            HelperKind::Slider | HelperKind::PlaneAngle | HelperKind::ConeAngle => 0.0,
         }
     }
     /// Created by a drag (a session) rather than a click.
@@ -223,12 +237,13 @@ impl HelperKind {
             HelperKind::CamPoint => "Camera Match",
             HelperKind::Luminaire => "Assembly Heads",
             HelperKind::BoxGizmo | HelperKind::SphereGizmo | HelperKind::CylGizmo => "Atmospheric Apparatus",
+            HelperKind::Slider | HelperKind::PlaneAngle | HelperKind::ConeAngle => "Manipulators",
             _ => "Standard",
         }
     }
 
     pub fn dragged(self) -> bool {
-        matches!(self, HelperKind::Dummy | HelperKind::Grid | HelperKind::Tape | HelperKind::Compass | HelperKind::BoxGizmo | HelperKind::SphereGizmo | HelperKind::CylGizmo)
+        matches!(self, HelperKind::Dummy | HelperKind::Grid | HelperKind::Tape | HelperKind::Compass | HelperKind::BoxGizmo | HelperKind::SphereGizmo | HelperKind::CylGizmo | HelperKind::PlaneAngle | HelperKind::ConeAngle)
     }
 }
 

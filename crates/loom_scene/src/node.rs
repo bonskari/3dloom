@@ -701,6 +701,9 @@ pub enum ObjectKind {
         object1: Option<NodeId>,
         object2: Option<NodeId>,
     },
+    /// Helpers > Manipulators: Slider, Plane Angle or Cone Angle, a custom
+    /// control whose value other parameters are wired to.
+    Manipulator(Box<ManipHelper>),
     /// Helpers > Compass: a non-rendering compass rose (N along local +Y).
     Compass {
         show_rose: Param<bool>,
@@ -948,6 +951,124 @@ impl CameraMotionBlur {
     }
 }
 
+/// The manipulator helpers' kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ManipKind {
+    Slider,
+    PlaneAngle,
+    ConeAngle,
+}
+
+/// Helpers > Manipulators. Slider: a screen-space bar in the active
+/// viewport (Value between Minimum and Maximum, at X / Y Position as
+/// fractions of the viewport, Width pixels wide). Plane Angle: a lever of
+/// Distance from the pivot in the local XY plane, Angle from local +Y, with a
+/// handle of Size. Cone Angle: a cone of Angle (full opening) and Distance
+/// down local -Z, square with Use Square (Aspect its width / height).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ManipHelper {
+    pub kind: ManipKind,
+    pub label: String,
+    /// Slider Value, or the Plane / Cone Angle.
+    pub value: Param<f32>,
+    pub minimum: Param<f32>,
+    pub maximum: Param<f32>,
+    pub x: Param<f32>,
+    pub y: Param<f32>,
+    pub width: Param<f32>,
+    pub snap: Param<bool>,
+    pub snap_value: Param<f32>,
+    pub hide: Param<bool>,
+    pub distance: Param<f32>,
+    pub size: Param<f32>,
+    pub use_square: Param<bool>,
+    pub aspect: Param<f32>,
+}
+
+impl ManipHelper {
+    /// Defaults as the reference states them; `distance` is the creation
+    /// drag, `x` / `y` the click (fractions of the viewport). The Cone
+    /// Angle's starting angle is not given: 45 degrees.
+    pub fn new(kind: ManipKind, distance: f32, x: f32, y: f32) -> Self {
+        Self {
+            kind,
+            label: String::new(),
+            value: p(if kind == ManipKind::ConeAngle { 45.0 } else { 0.0 }),
+            minimum: p(0.0),
+            maximum: p(100.0),
+            x: p(x),
+            y: p(y),
+            width: p(100.0),
+            snap: p(true),
+            snap_value: p(0.01),
+            hide: p(false),
+            distance: p(distance),
+            size: p(1.0),
+            use_square: p(false),
+            aspect: p(1.0),
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self.kind {
+            ManipKind::Slider => "Slider",
+            ManipKind::PlaneAngle => "Plane Angle",
+            ManipKind::ConeAngle => "Cone Angle",
+        }
+    }
+
+    /// The slider value `v` kept between Minimum and Maximum, on the Snap
+    /// Value steps with Snap on.
+    pub fn slider_value(&self, v: f32) -> f32 {
+        let (lo, hi) = (self.minimum.get().min(self.maximum.get()), self.maximum.get().max(self.minimum.get()));
+        let mut v = v.clamp(lo, hi);
+        let step = self.snap_value.get();
+        if self.snap.get() && step > 0.0 {
+            v = (lo + ((v - lo) / step).round() * step).clamp(lo, hi);
+        }
+        v
+    }
+
+    fn parameters(&self) -> Vec<(&'static str, ParamValue)> {
+        let f = |x: &Param<f32>| ParamValue::Float(x.get());
+        let b = |x: &Param<bool>| ParamValue::Bool(x.get());
+        match self.kind {
+            ManipKind::Slider => vec![
+                ("Value", f(&self.value)), ("Minimum", f(&self.minimum)), ("Maximum", f(&self.maximum)), ("X Position", f(&self.x)), ("Y Position", f(&self.y)),
+                ("Width", f(&self.width)), ("Snap", b(&self.snap)), ("Snap Value", f(&self.snap_value)), ("Hide", b(&self.hide)),
+            ],
+            ManipKind::PlaneAngle => vec![("Angle", f(&self.value)), ("Distance", f(&self.distance)), ("Size", f(&self.size))],
+            ManipKind::ConeAngle => vec![("Angle", f(&self.value)), ("Distance", f(&self.distance)), ("Use Square", b(&self.use_square)), ("Aspect", f(&self.aspect))],
+        }
+    }
+
+    fn set(&mut self, name: &str, value: f64) -> Result<(), String> {
+        let v = value as f32;
+        match (self.kind, name) {
+            (ManipKind::Slider, "Value") => {
+                let v = self.slider_value(v);
+                self.value.set(v);
+            }
+            (ManipKind::Slider, "Minimum") => self.minimum.set(v),
+            (ManipKind::Slider, "Maximum") => self.maximum.set(v),
+            (ManipKind::Slider, "X Position") => self.x.set(v.clamp(0.0, 1.0)),
+            (ManipKind::Slider, "Y Position") => self.y.set(v.clamp(0.0, 1.0)),
+            (ManipKind::Slider, "Width") => self.width.set(v.max(1.0)),
+            (ManipKind::Slider, "Snap") => self.snap.set(value != 0.0),
+            (ManipKind::Slider, "Snap Value") => self.snap_value.set(v.max(0.0)),
+            (ManipKind::Slider, "Hide") => self.hide.set(value != 0.0),
+            (ManipKind::PlaneAngle, "Angle") => self.value.set(v.clamp(-100_000.0, 100_000.0)),
+            (ManipKind::ConeAngle, "Angle") => self.value.set(v.clamp(0.0, 180.0)),
+            (ManipKind::PlaneAngle | ManipKind::ConeAngle, "Distance") => self.distance.set(v.max(0.0)),
+            (ManipKind::PlaneAngle, "Size") => self.size.set(v.max(0.0)),
+            (ManipKind::ConeAngle, "Use Square") => self.use_square.set(value != 0.0),
+            (ManipKind::ConeAngle, "Aspect") => self.aspect.set(v.max(0.001)),
+            _ => return Err(format!("{} has no parameter {name:?}", self.label())),
+        }
+        Ok(())
+    }
+}
+
 fn p<T: crate::param::Animatable>(v: T) -> Param<T> {
     Param::new(v)
 }
@@ -1182,7 +1303,7 @@ impl ObjectKind {
     }
     /// Helpers and other non-geometry nodes (Dummy, Point, IK goal, Group, Camera).
     pub fn is_helper(&self) -> bool {
-        matches!(self, Self::Dummy { .. } | Self::Point { .. } | Self::CamPoint { .. } | Self::Luminaire { .. } | Self::Tape { .. } | Self::Protractor { .. } | Self::Compass { .. } | Self::AtmosApparatus { .. } | Self::Grid { .. } | Self::IkGoal { .. } | Self::Group { .. } | Self::Camera { .. } | Self::Biped(_))
+        matches!(self, Self::Dummy { .. } | Self::Point { .. } | Self::CamPoint { .. } | Self::Luminaire { .. } | Self::Tape { .. } | Self::Protractor { .. } | Self::Compass { .. } | Self::Manipulator(_) | Self::AtmosApparatus { .. } | Self::Grid { .. } | Self::IkGoal { .. } | Self::Group { .. } | Self::Camera { .. } | Self::Biped(_))
     }
     /// Whether the object has a surface renders can show: not helpers,
     /// cameras, lights or a biped's centre of mass. Bones do (their
@@ -1472,6 +1593,7 @@ impl ObjectKind {
             Self::Tape { .. } => "Tape",
             Self::Protractor { .. } => "Protractor",
             Self::Compass { .. } => "Compass",
+            Self::Manipulator(m) => m.label(),
             Self::AtmosApparatus { shape: 0, .. } => "BoxGizmo",
             Self::AtmosApparatus { shape: 1, .. } => "SphereGizmo",
             Self::AtmosApparatus { .. } => "CylGizmo",
@@ -1674,6 +1796,7 @@ impl ObjectKind {
             Self::Tape { specify_length, length, .. } => vec![("Length", f(length)), ("Specify Length", b(specify_length))],
             Self::Protractor { .. } => Vec::new(),
             Self::Compass { show_rose, radius } => vec![("Show Compass Rose", b(show_rose)), ("Radius", f(radius))],
+            Self::Manipulator(m) => m.parameters(),
             Self::AtmosApparatus { shape: 0, length, width, height, seed, .. } => vec![("Length", f(length)), ("Width", f(width)), ("Height", f(height)), ("Seed", i(seed))],
             Self::AtmosApparatus { shape: 1, radius, hemisphere, seed, .. } => vec![("Radius", f(radius)), ("Hemisphere", b(hemisphere)), ("Seed", i(seed))],
             Self::AtmosApparatus { radius, height, seed, .. } => vec![("Radius", f(radius)), ("Height", f(height)), ("Seed", i(seed))],
@@ -1743,6 +1866,9 @@ impl ObjectKind {
         }
         if let Self::Biped(b) = self {
             return b.set(name, value);
+        }
+        if let Self::Manipulator(m) = self {
+            return m.set(name, value);
         }
         if let Self::Light(l) = self {
             return l.set_parameter(name, value);
@@ -2094,6 +2220,8 @@ impl ObjectKind {
             Self::Tape { .. } | Self::Protractor { .. } => Cow::Owned(box_primitive(Vec3::splat(1.0))),
             // Compass: the four-pointed rose as a flat star (N along +Y).
             Self::Compass { radius, .. } => Cow::Owned(compass_rose_mesh(radius.get())),
+            // Manipulators draw as lines (or, the slider, in screen space) and pick by them.
+            Self::Manipulator(_) => Cow::Owned(Mesh::default()),
             // Atmospheric apparatus: its bounds' corners to frame; the outline
             // draws as helper lines (never shaded or rendered).
             Self::AtmosApparatus { shape, length, width, height, radius, hemisphere, .. } => {

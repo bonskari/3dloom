@@ -330,6 +330,44 @@ pub fn helper_lines(state: &AppState, id: NodeId, units_per_px: &dyn Fn(Vec3) ->
             }
             out.extend(local.into_iter().map(|(a, b, k)| (at(a), at(b), k)));
         }
+        // Plane Angle: the lever from the pivot (Angle from local +Y in the
+        // XY plane) with a square handle of Size at its end.
+        ObjectKind::Manipulator(m) if m.kind == loom_scene::ManipKind::PlaneAngle => {
+            let a = m.value.get().to_radians();
+            let dir = Vec3::new(-a.sin(), a.cos(), 0.0);
+            let end = dir * m.distance.get();
+            let side = Vec3::new(dir.y, -dir.x, 0.0) * (m.size.get() * 0.5);
+            let fwd = dir * m.size.get();
+            let at = |p: Vec3| world.transform_point3(p);
+            out.push((at(Vec3::ZERO), at(end), LineKind::Wire));
+            let c = [end - side, end + side, end + side + fwd, end - side + fwd];
+            for i in 0..4 {
+                out.push((at(c[i]), at(c[(i + 1) % 4]), LineKind::Wire));
+            }
+        }
+        // Cone Angle: from the pivot down local -Z to its base at Distance
+        // (a circle, or a rectangle of Aspect with Use Square).
+        ObjectKind::Manipulator(m) if m.kind == loom_scene::ManipKind::ConeAngle => {
+            let d = m.distance.get();
+            let r = d * (m.value.get().min(179.0) * 0.5).to_radians().tan();
+            let at = |p: Vec3| world.transform_point3(p);
+            let base: Vec<Vec3> = if m.use_square.get() {
+                let (hx, hy) = (r, r / m.aspect.get().max(1e-3));
+                vec![Vec3::new(-hx, hy, -d), Vec3::new(hx, hy, -d), Vec3::new(hx, -hy, -d), Vec3::new(-hx, -hy, -d)]
+            } else {
+                (0..32).map(|i| {
+                    let t = i as f32 / 32.0 * std::f32::consts::TAU;
+                    Vec3::new(r * t.cos(), r * t.sin(), -d)
+                }).collect()
+            };
+            for i in 0..base.len() {
+                out.push((at(base[i]), at(base[(i + 1) % base.len()]), LineKind::Wire));
+            }
+            let step = (base.len() / 4).max(1);
+            for p in base.iter().step_by(step) {
+                out.push((at(Vec3::ZERO), at(*p), LineKind::Wire));
+            }
+        }
         ObjectKind::Tape { .. } => {
             if let Some((a, b)) = tape_ends(state, id) {
                 out.push((a, b, LineKind::Wire));
@@ -485,6 +523,36 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
     match cmd {
         C::CreateTape { position, target } => create_tape(state, Vec3::from(position), Vec3::from(target)),
         C::HelperReadout { id } => readout(state, NodeId(id)),
+        C::CreateManipulator { kind, position, view_rotation, distance, screen } => {
+            let k = match kind.to_lowercase().replace([' ', '_'], "").as_str() {
+                "slider" => loom_scene::ManipKind::Slider,
+                "planeangle" => loom_scene::ManipKind::PlaneAngle,
+                "coneangle" => loom_scene::ManipKind::ConeAngle,
+                other => return Err(format!("unknown manipulator {other:?} (slider, plane angle, cone angle)")),
+            };
+            let m = loom_scene::ManipHelper::new(k, distance.max(0.0), screen[0].clamp(0.0, 1.0), screen[1].clamp(0.0, 1.0));
+            let base = m.label().replace(' ', "");
+            let mut node = Node::new(&state.scene.next_name(&base), ObjectKind::Manipulator(Box::new(m)));
+            node.transform.position.set(Vec3::from(position));
+            if k != loom_scene::ManipKind::Slider {
+                node.transform.set_rotation_quat(glam::Quat::from_array(view_rotation).normalize());
+            }
+            node.wire_color = [0, 200, 90];
+            let id = NodeId(state.scene.next_id());
+            commit(state, &format!("Create {}", node.name), Change::AddNode(node))?;
+            state.selection = BTreeSet::from([id]);
+            state.sub_selection.clear();
+            Ok(json!({ "node": id.0 }))
+        }
+        C::SetManipulatorLabel { id, label } => {
+            let id = NodeId(id);
+            let node = state.scene.node(id).ok_or_else(|| missing(id))?;
+            let ObjectKind::Manipulator(m) = &node.object else { return Err(format!("{} is not a manipulator", node.name)) };
+            let mut after = m.clone();
+            after.label = label;
+            commit(state, "Manipulator Label", Change::ReplaceObject { id, before: Box::new(node.object.clone()), after: Box::new(ObjectKind::Manipulator(after)) })?;
+            Ok(json!({}))
+        }
         C::ProtractorPickObject { which } => {
             if !(1..=2).contains(&which) {
                 return Err("which is 1 or 2".into());

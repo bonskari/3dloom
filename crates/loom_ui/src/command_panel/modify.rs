@@ -23,7 +23,7 @@ pub(crate) const MODIFIER_SETS: [(&str, &[&str]); 6] = [
     ("Animation Modifiers", &["Morpher", "Skin", "Flex", "Melt", "Linked XForm", "PatchDeform", "PathDeform", "Point Cache", "Spline IK Control", "SurfDeform"]),
     ("UV Coordinates", &["UVW Map", "Unwrap UVW", "MapScaler", "Projection", "UVW Mapping Add", "UVW Mapping Clear", "UVW XForm", "Camera Map"]),
     ("Subdivision Surfaces", &["TurboSmooth", "MeshSmooth", "HSDS", "Tessellate"]),
-    ("Selection Modifiers", &["Mesh Select", "Poly Select", "Patch Select", "Spline Select", "Vol. Select", "Turn to Poly", "Turn to Mesh", "Turn to Patch"]),
+    ("Selection Modifiers", &["Mesh Select", "Poly Select", "Patch Select", "Spline Select", "Vol. Select", "Turn To Poly", "Turn To Mesh", "Turn To Patch"]),
     ("Parametric Modifiers", &["Bend", "Taper", "Twist", "Noise", "Stretch", "Squeeze", "Push", "Relax", "Ripple", "Wave", "Skew", "Slice", "Spherify", "Affect Region", "Lattice", "Mirror", "Displace", "XForm", "Preserve", "Shell"]),
 ];
 
@@ -143,7 +143,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
             ui.ctx().data_mut(|d| d.insert_temp(hi_id, hi));
         }
         let title = hi.map_or("Modifier List".to_owned(), |h| entries[h].0.clone());
+        let several = app.state.selection.len() > 1;
+        let mut pivots = app.state.use_pivot_points;
+        let mut toggle_pivots = false;
         egui::ComboBox::from_id_salt("modifier_list").selected_text(title).width(w).height(480.0).show_ui(ui, |ui| {
+            // The list's first item, available with several objects selected.
+            if ui.add_enabled(several, egui::Checkbox::new(&mut pivots, "Use Pivot Points")).changed() {
+                toggle_pivots = true;
+            }
             for (i, (name, header, _)) in entries.iter().enumerate() {
                 if *header {
                     ui.add_enabled(false, egui::Button::new(egui::RichText::new(name.as_str()).small()));
@@ -158,6 +165,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp) {
                 }
             }
         });
+        if toggle_pivots {
+            let _ = app.dispatch(Command::UsePivotPointsToggle);
+        }
         if let Some(name) = add.filter(|_| !is_group) {
             let _ = app.dispatch(Command::AddModifier { name });
             ui.memory_mut(|m| m.close_popup());

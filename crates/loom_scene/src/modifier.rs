@@ -23,6 +23,11 @@ pub struct Deformer {
     /// The Center sub-object, in gizmo space: the deformation is measured from it.
     #[serde(default = "param_origin")]
     pub center: Param<Vec3>,
+    /// The extents the deformation spans, in gizmo space, when it is not
+    /// this object's own: a modifier applied to several objects at once with
+    /// Use Pivot Points off spans the whole selection.
+    #[serde(default)]
+    pub extents: Option<[Vec3; 2]>,
 }
 
 fn param_origin() -> Param<Vec3> {
@@ -31,7 +36,7 @@ fn param_origin() -> Param<Vec3> {
 
 impl Default for Deformer {
     fn default() -> Self {
-        Self { gizmo: Transform::default(), axis: Param::new(2), limit: Param::new(false), upper: Param::new(0.0), lower: Param::new(0.0), center: param_origin() }
+        Self { gizmo: Transform::default(), axis: Param::new(2), limit: Param::new(false), upper: Param::new(0.0), lower: Param::new(0.0), center: param_origin(), extents: None }
     }
 }
 
@@ -559,6 +564,10 @@ pub enum Modifier {
     DeleteMesh,
     FaceExtrude { amount: Param<f32>, scale: Param<f32> },
     TurnToPoly { keep_convex: Param<bool>, limit_size: Param<bool>, max_size: Param<u32>, threshold: Param<f32> },
+    /// Turn To Patch: the mesh flowing in becomes patches (quads quad
+    /// patches with Quads to Quad Patches on, else triangles), passed up as
+    /// a patch object.
+    TurnToPatch { quads: Param<bool> },
     TurnToMesh,
     Material { id: Param<u32> },
     MaterialByElement { random: Param<bool>, id_count: Param<u32>, seed: Param<u32> },
@@ -586,7 +595,16 @@ pub enum Modifier {
     /// Edit Poly: an Editable Poly's editing applied to the stack input. The
     /// edits are kept as the edited mesh plus the input they were made on;
     /// position changes below carry through, topology changes drop them.
-    EditPoly { poly: PolyObject, input_vertices: usize, input_faces: usize, snapshot: Vec<Vec3> },
+    EditPoly {
+        poly: PolyObject,
+        input_vertices: usize,
+        input_faces: usize,
+        snapshot: Vec<Vec3>,
+        /// Selection > Use Stack Selection: the sub-object selection is the
+        /// one passed up the stack, not changed by hand.
+        #[serde(default)]
+        use_stack_selection: bool,
+    },
     /// Edit Mesh: Editable Mesh editing (triangles with edge visibility)
     /// applied to the stack input, kept like Edit Poly's.
     EditMesh { poly: PolyObject, input_vertices: usize, input_faces: usize, snapshot: Vec<Vec3> },
@@ -670,7 +688,7 @@ impl Modifier {
     pub const LIST: &'static [&'static str] = &[
         "Bend", "Bevel", "Bevel Profile", "Cap Holes", "CrossSection", "Delete Spline", "DeleteMesh", "Displace", "Edit Mesh", "Edit Normals", "Edit Patch", "Edit Poly", "Edit Spline", "Extrude", "Face Extrude", "Fillet/Chamfer", "FFD 2x2x2", "FFD 3x3x3", "FFD 4x4x4", "FFD(box)", "FFD(cyl)", "Lathe", "Lattice", "Linked XForm",
         "Material", "Material By Element", "Melt", "Mesh Select", "MeshSmooth", "Mirror", "Morpher", "MultiRes", "Noise", "Normal", "Normalize Spline", "Optimize", "Poly Select", "Preserve", "ProOptimizer", "Push", "Relax", "Renderable Spline", "Ripple",
-        "Shell", "Skew", "Skin", "Skin Morph", "Skin Wrap", "Skin Wrap Patch", "Slice", "Smooth", "Spherify", "Spline Select", "Squeeze", "STL Check", "Stretch", "Subdivide", "Surface", "Sweep", "Symmetry", "Taper", "Tessellate", "Trim/Extend", "TurboSmooth", "Turn To Mesh", "Turn To Poly",
+        "Shell", "Skew", "Skin", "Skin Morph", "Skin Wrap", "Skin Wrap Patch", "Slice", "Smooth", "Spherify", "Spline Select", "Squeeze", "STL Check", "Stretch", "Subdivide", "Surface", "Sweep", "Symmetry", "Taper", "Tessellate", "Trim/Extend", "TurboSmooth", "Turn To Mesh", "Turn To Patch", "Turn To Poly",
         "Twist", "Unwrap UVW", "UVW Map", "UVW XForm", "VertexPaint", "Vol. Select", "Wave", "XForm",
         "Affect Region", "Flex", "PathDeform", "Spline IK Control", "Substitute", "Vertex Weld",
         "Camera Map", "MapScaler", "UVW Mapping Add", "UVW Mapping Clear", "HSDS", "Point Cache", "Projection",
@@ -794,10 +812,11 @@ impl Modifier {
             "Face Extrude" => Modifier::FaceExtrude { amount: f(0.0), scale: f(100.0) },
             "Turn To Poly" => Modifier::TurnToPoly { keep_convex: Param::new(false), limit_size: Param::new(false), max_size: Param::new(4), threshold: f(15.0) },
             "Turn To Mesh" => Modifier::TurnToMesh,
+            "Turn To Patch" => Modifier::TurnToPatch { quads: Param::new(true) },
             "Material" => Modifier::Material { id: Param::new(1) },
             "Material By Element" => Modifier::MaterialByElement { random: Param::new(true), id_count: Param::new(2), seed: Param::new(0) },
             "VertexPaint" => Modifier::VertexPaint { channel: Param::new(0), brush_size: f(20.0), opacity: f(1.0), color: [f(1.0), f(1.0), f(1.0)], paint: BTreeMap::new(), coverage: BTreeMap::new(), layer_opacity: f(1.0), mode: Param::new(0), faces: Default::default() },
-            "Edit Poly" => Modifier::EditPoly { poly: PolyObject::from_mesh(Mesh::default()), input_vertices: 0, input_faces: 0, snapshot: Vec::new() },
+            "Edit Poly" => Modifier::EditPoly { poly: PolyObject::from_mesh(Mesh::default()), input_vertices: 0, input_faces: 0, snapshot: Vec::new(), use_stack_selection: false },
             "Edit Mesh" => Modifier::EditMesh { poly: PolyObject::from_mesh(Mesh::default()), input_vertices: 0, input_faces: 0, snapshot: Vec::new() },
             "Edit Patch" => Modifier::EditPatch { patch: crate::node::PatchObject::from_patch(Default::default()), input_vertices: 0, input_faces: 0 },
             "Extrude" => Modifier::Extrude { amount: f(0.0), segments: Param::new(1), cap_start: Param::new(true), cap_end: Param::new(true) },
@@ -884,6 +903,7 @@ impl Modifier {
             Modifier::FaceExtrude { .. } => "Face Extrude",
             Modifier::TurnToPoly { .. } => "Turn To Poly",
             Modifier::TurnToMesh => "Turn To Mesh",
+            Modifier::TurnToPatch { .. } => "Turn To Patch",
             Modifier::Material { .. } => "Material",
             Modifier::MaterialByElement { .. } => "Material By Element",
             Modifier::VertexPaint { .. } => "VertexPaint",
@@ -997,7 +1017,7 @@ impl Modifier {
     /// invisible); an Edit Poly takes an Editable Mesh's triangles merged
     /// into its polygons when the vertices stay the same.
     pub fn init_edit_poly(&mut self, input: &Mesh) {
-        if let Modifier::EditPoly { poly, input_vertices, input_faces, snapshot } | Modifier::EditMesh { poly, input_vertices, input_faces, snapshot } = self {
+        if let Modifier::EditPoly { poly, input_vertices, input_faces, snapshot, .. } | Modifier::EditMesh { poly, input_vertices, input_faces, snapshot } = self {
             *poly = PolyObject::from_mesh(input.clone());
             *input_vertices = input.vertex_count();
             *input_faces = input.face_count();
@@ -1411,6 +1431,7 @@ impl Modifier {
             Modifier::CameraCorrection { amount, direction } => vec![("Amount", Float(amount.get())), ("Direction", Float(direction.get()))],
             Modifier::STLCheck { check, test, select_faces } => vec![("Check", Bool(check.get())), ("Test", Int(test.get())), ("Select Faces", Bool(select_faces.get()))],
             Modifier::FaceExtrude { amount, scale } => vec![("Amount", Float(amount.get())), ("Scale", Float(scale.get()))],
+            Modifier::TurnToPatch { quads } => vec![("Quads to Quad Patches", Bool(quads.get()))],
             Modifier::TurnToPoly { keep_convex, limit_size, max_size, threshold } => vec![
                 ("Keep Polygons Convex", Bool(keep_convex.get())), ("Limit Polygon Size", Bool(limit_size.get())), ("Max Size", Int(max_size.get())), ("Planar Thresh", Float(threshold.get())),
             ],
@@ -1716,6 +1737,7 @@ impl Modifier {
             (Modifier::STLCheck { select_faces, .. }, "Select Faces") => select_faces.set(b),
             (Modifier::FaceExtrude { amount, .. }, "Amount") => amount.set(v),
             (Modifier::FaceExtrude { scale, .. }, "Scale") => scale.set(v.max(0.0)),
+            (Modifier::TurnToPatch { quads }, "Quads to Quad Patches") => quads.set(b),
             (Modifier::TurnToPoly { keep_convex, .. }, "Keep Polygons Convex") => keep_convex.set(b),
             (Modifier::TurnToPoly { limit_size, .. }, "Limit Polygon Size") => limit_size.set(b),
             (Modifier::TurnToPoly { max_size, .. }, "Max Size") => max_size.set(u.max(3)),
@@ -1775,7 +1797,7 @@ impl Modifier {
             Modifier::Mirror { .. } | Modifier::Symmetry { .. } | Modifier::Slice { .. } | Modifier::Lattice { .. } | Modifier::TurboSmooth { .. } | Modifier::MeshSmooth { .. } | Modifier::Shell { .. }
                 | Modifier::Optimize { .. } | Modifier::ProOptimizer { .. } | Modifier::MultiRes { .. } | Modifier::Tessellate { .. } | Modifier::Subdivide { .. } | Modifier::CapHoles | Modifier::DeleteMesh
                 | Modifier::Hsds(_) | Modifier::VertexWeld { .. } | Modifier::Substitute { .. }
-                | Modifier::FaceExtrude { .. } | Modifier::TurnToPoly { .. } | Modifier::TurnToMesh | Modifier::EditPoly { .. } | Modifier::EditMesh { .. } | Modifier::EditPatch { .. }
+                | Modifier::FaceExtrude { .. } | Modifier::TurnToPoly { .. } | Modifier::TurnToMesh | Modifier::TurnToPatch { .. } | Modifier::EditPoly { .. } | Modifier::EditMesh { .. } | Modifier::EditPatch { .. }
                 | Modifier::Extrude { .. } | Modifier::Lathe { .. } | Modifier::Bevel { .. } | Modifier::Sweep { .. } | Modifier::EditSpline { .. }
         )
     }
@@ -2420,6 +2442,20 @@ impl Modifier {
                 v.selection = None;
                 Ok(v)
             }
+            Modifier::TurnToPatch { quads } => {
+                // Patches flowing in stay patches.
+                if v.patch.is_none() {
+                    // An Editable Mesh's quads arrive as triangle pairs with a hidden edge.
+                    let polys = if v.mesh.has_invisible_edges() { loom_mesh::tri_mesh::to_poly(&v.mesh).unwrap_or_else(|_| v.mesh.clone()) } else { v.mesh.clone() };
+                    let input = if quads.get() { polys } else { loom_mesh::mesh_mods::triangulate(&polys)? };
+                    let patch = crate::node::PatchObject::from_patch(loom_mesh::patch::PatchMesh::from_mesh(&input));
+                    v.mesh = patch.surface();
+                    v.patch_steps = Some((patch.steps.get(), patch.show_interior));
+                    v.patch = Some(patch.patch);
+                }
+                v.selection = None;
+                Ok(v)
+            }
             Modifier::Material { id } => {
                 for f in selected_faces(&v) {
                     v.mesh.faces_mut()[f.0 as usize].material_id = id.get() as u16;
@@ -2446,7 +2482,7 @@ impl Modifier {
                 }
                 Ok(v)
             }
-            Modifier::EditPoly { poly, input_vertices, input_faces, snapshot } => {
+            Modifier::EditPoly { poly, input_vertices, input_faces, snapshot, .. } => {
                 if v.mesh.vertex_count() != *input_vertices || v.mesh.face_count() != *input_faces {
                     return Err("topology changed below: its edits were dropped".into());
                 }
@@ -2602,6 +2638,16 @@ impl Modifier {
         }
         if pts.is_empty() {
             return Ok(Some(out));
+        }
+        if let Some([a, b]) = d.extents {
+            // A selection's shared extents (gizmo space), measured from the Center.
+            (lo, hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+            for i in 0..8 {
+                let c = Vec3::new(if i & 1 == 0 { a.x } else { b.x }, if i & 2 == 0 { a.y } else { b.y }, if i & 4 == 0 { a.z } else { b.z });
+                let p = to_z * (c - d.center.get());
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
         }
         let len = (hi.z - lo.z).max(1e-6);
         let limits = d.limits();

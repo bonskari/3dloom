@@ -698,6 +698,7 @@ impl Scene {
                 }
                 if let (Some(d), Some(dst)) = (slot.modifier.deformer(), m.deformer_mut()) {
                     dst.center = d.center.clone();
+                    dst.extents = d.extents;
                 }
                 if let (crate::modifier::Modifier::FFD { points, rest, lo, hi, .. }, crate::modifier::Modifier::FFD { points: dp, rest: dr, lo: dlo, hi: dhi, .. }) = (&slot.modifier, &mut m) {
                     if points.len() == dp.len() {
@@ -829,8 +830,8 @@ impl Scene {
                     value.shape = None;
                     value.shape_selection = None;
                 }
-                // Patches flow up from Surface, Edit Patch and Skin (which moves the lattice) only.
-                if !matches!(modifier, crate::modifier::Modifier::Surface { .. } | crate::modifier::Modifier::EditPatch { .. } | crate::modifier::Modifier::Skin(_)) {
+                // Patches flow up from Surface, Edit Patch, Turn To Patch and Skin (which moves the lattice) only.
+                if !matches!(modifier, crate::modifier::Modifier::Surface { .. } | crate::modifier::Modifier::EditPatch { .. } | crate::modifier::Modifier::TurnToPatch { .. } | crate::modifier::Modifier::Skin(_)) {
                     value.patch = None;
                     value.patch_steps = None;
                 }

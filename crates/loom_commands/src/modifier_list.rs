@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 pub type Usage = BTreeMap<String, u32>;
 
 /// The common modelling modifiers a fresh install shows on top.
-const COMMON: [&str; 12] = ["Edit Poly", "TurboSmooth", "Symmetry", "UVW Map", "Unwrap UVW", "Shell", "FFD 4x4x4", "Skin", "Bend", "Turn to Poly", "Edit Normals", "Noise"];
+const COMMON: [&str; 12] = ["Edit Poly", "TurboSmooth", "Symmetry", "UVW Map", "Unwrap UVW", "Shell", "FFD 4x4x4", "Skin", "Bend", "Turn To Poly", "Edit Normals", "Noise"];
 
 /// The `n` names for the top section: the user's most used first (ties by
 /// name), then the common ones not yet listed.
