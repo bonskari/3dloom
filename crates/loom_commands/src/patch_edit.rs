@@ -18,6 +18,10 @@ pub fn handles(c: &Command) -> bool {
 
 pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
     use Command as C;
+    let edits = !matches!(cmd, C::PatchSelectOpenEdges | C::PatchGetSelection { .. } | C::PatchSelectById { .. });
+    if edits && state.selection.iter().any(|id| state.scene.node(*id).is_some_and(|n| n.patch_select_active())) {
+        return Err(format!("{}: Patch Select only selects; use Edit Patch to change the patch", cmd.name()));
+    }
     match cmd {
         C::PatchAddTri | C::PatchAddQuad => {
             let quad = matches!(cmd, C::PatchAddQuad);
@@ -169,9 +173,6 @@ pub(crate) fn replace_patch_change(node: &Node, patch: PatchObject) -> Change {
 }
 
 fn edit(state: &mut AppState, label: &str, mut f: impl FnMut(&mut PatchMesh, &PatchSel) -> Result<(), String>) -> Result<Value, String> {
-    if state.selection.iter().any(|id| state.scene.node(*id).is_some_and(|n| n.patch_select_active())) {
-        return Err(format!("{label}: Patch Select only selects; use Edit Patch to change the patch"));
-    }
     let ids: Vec<NodeId> = state.selection.iter().copied().filter(|id| state.scene.node(*id).is_some_and(|n| n.edit_patch().is_some())).collect();
     if ids.is_empty() {
         return Err(format!("{label}: select an Editable Patch"));

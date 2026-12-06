@@ -1318,7 +1318,7 @@ pub const MODIFIERS_MENU: &[(&str, &[(&str, &str)])] = &[
     ("Mesh Editing", &[
         ("Bevel", "Bevel"), ("Bevel Profile", "Bevel Profile"), ("Cap Holes", "Cap Holes"), ("DeleteMesh", "DeleteMesh"), ("Edit Mesh", "Edit Mesh"), ("Edit Normals", "Edit Normals"),
         ("Edit Poly", "Edit Poly"), ("Extrude", "Extrude"), ("Face Extrude", "Face Extrude"), ("MultiRes", "MultiRes"), ("Normal", "Normal"), ("Optimize", "Optimize"),
-        ("ProOptimizer", "ProOptimizer"), ("Smooth", "Smooth"), ("STL Check", "STL Check"), ("Symmetry", "Symmetry"), ("Tessellate", "Tessellate"), ("VertexPaint", "VertexPaint"),
+        ("ProOptimizer", "ProOptimizer"), ("Quadify Mesh", "Quadify Mesh"), ("Smooth", "Smooth"), ("STL Check", "STL Check"), ("Symmetry", "Symmetry"), ("Tessellate", "Tessellate"), ("VertexPaint", "VertexPaint"),
         ("Vertex Weld", "Vertex Weld"),
     ]),
     ("Conversion", &[("Turn To Mesh", "Turn To Mesh"), ("Turn To Patch", "Turn To Patch"), ("Turn To Poly", "Turn To Poly")]),
@@ -1326,6 +1326,7 @@ pub const MODIFIERS_MENU: &[(&str, &[(&str, &str)])] = &[
         ("Flex", "Flex"), ("Linked XForm", "Linked XForm"), ("Melt", "Melt"), ("Morpher", "Morpher"), ("PatchDeform", "PatchDeform"), ("PatchDeform (WSM)", "PatchDeform (WSM)"), ("PathDeform", "PathDeform"), ("PathDeform (WSM)", "PathDeform (WSM)"),
         ("Skin", "Skin"), ("Skin Morph", "Skin Morph"), ("Skin Wrap", "Skin Wrap"), ("Skin Wrap Patch", "Skin Wrap Patch"), ("Spline IK Control", "Spline IK Control"),
     ]),
+    ("Cloth", &[("Welder", "Welder")]),
     ("UV Coordinates", &[
         ("Camera Map", "Camera Map"), ("Camera Map (WSM)", "Camera Map (WSM)"), ("MapScaler", "MapScaler"), ("MapScaler (WSM)", "MapScaler (WSM)"), ("Projection", "Projection"), ("Unwrap UVW", "Unwrap UVW"),
         ("UVW Map", "UVW Map"), ("UVW Mapping Add", "UVW Mapping Add"), ("UVW Mapping Clear", "UVW Mapping Clear"), ("UVW XForm", "UVW XForm"),

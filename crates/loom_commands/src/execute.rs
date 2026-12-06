@@ -4957,7 +4957,7 @@ fn delete(state: &mut AppState, delete_isolated: Option<bool>) -> Result<Value, 
         return crate::spline::delete_selection(state);
     }
     if state.patch_selected() {
-        return crate::patch_edit::delete_selection(state);
+        return crate::patch_edit::execute(state, Command::PatchDelete);
     }
     let mut faces: BTreeMap<NodeId, Vec<FaceId>> = BTreeMap::new();
     let mut edges: BTreeMap<NodeId, Vec<HalfEdgeId>> = BTreeMap::new();

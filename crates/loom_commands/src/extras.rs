@@ -903,34 +903,19 @@ fn channel_info(state: &AppState) -> Result<Value, String> {
     Ok(json!({ "channels": rows }))
 }
 
-fn edit_node_mesh(state: &mut AppState, id: NodeId, label: &str, f: impl FnOnce(&mut loom_mesh::Mesh) -> Result<(), String>) -> Result<(), String> {
+/// Channel Info's Clear / Paste / Add put a modifier on top of the object's
+/// stack (below any world-space modifier) instead of changing the object,
+/// so removing the modifier brings the data back.
+fn push_channel_modifier(state: &mut AppState, id: NodeId, label: &str, modifier: loom_scene::Modifier) -> Result<(), String> {
     let node = state.scene.node(id).ok_or_else(|| missing(id))?;
-    let mut mesh = match &node.object {
-        ObjectKind::EditablePoly(p) | ObjectKind::EditableMesh(p) => p.mesh.clone(),
-        _ => state.scene.eval_mesh(id).value.mesh.clone(),
-    };
-    f(&mut mesh)?;
-    let after = match &node.object {
-        ObjectKind::EditableMesh(p) => {
-            let mut p = p.clone();
-            p.mesh = mesh;
-            ObjectKind::EditableMesh(p)
-        }
-        ObjectKind::EditablePoly(p) => {
-            let mut p = p.clone();
-            p.mesh = mesh;
-            ObjectKind::EditablePoly(p)
-        }
-        _ => ObjectKind::EditablePoly(PolyObject::from_mesh(mesh)),
-    };
-    commit(state, label, Change::ReplaceObject { id, before: Box::new(node.object.clone()), after: Box::new(after) })
+    let mut stack = node.modifiers.clone();
+    let at = stack.iter().position(|m| m.modifier.is_wsm()).unwrap_or(stack.len());
+    stack.insert(at, loom_scene::ModifierSlot::new(modifier));
+    commit(state, label, Change::SetStack { id, before: node.modifiers.clone(), after: stack })
 }
 
 fn channel_info_clear(state: &mut AppState, id: NodeId, channel: u32) -> Result<Value, String> {
-    edit_node_mesh(state, id, "Channel Info Clear", |m| {
-        m.remove_map(channel);
-        Ok(())
-    })?;
+    push_channel_modifier(state, id, "Channel Info Clear", loom_scene::Modifier::UvwMappingClear { channel })?;
     Ok(json!({ "id": id.0, "cleared": channel }))
 }
 
@@ -943,24 +928,18 @@ fn channel_info_copy(state: &mut AppState, id: NodeId, channel: u32) -> Result<V
 
 fn channel_info_paste(state: &mut AppState, id: NodeId, channel: u32) -> Result<Value, String> {
     let clip = state.channel_clipboard.clone().ok_or("channel clipboard is empty")?;
-    edit_node_mesh(state, id, "Channel Info Paste", |m| {
-        let mut map = clip;
-        map.corners.resize(m.half_edge_count(), 0);
-        m.set_map(channel, map);
-        Ok(())
-    })?;
+    // Only between channels of the same topology.
+    if clip.corners.len() != state.scene.eval_mesh(id).value.mesh.half_edge_count() {
+        return Err("Paste: the copied channel's topology differs from this object's".into());
+    }
+    push_channel_modifier(state, id, "Channel Info Paste", loom_scene::Modifier::UvwMappingPaste { channel, map: Box::new(clip) })?;
     Ok(json!({ "id": id.0, "pasted": channel }))
 }
 
 fn channel_info_add(state: &mut AppState, id: NodeId) -> Result<Value, String> {
-    let mut added = 1u32;
-    edit_node_mesh(state, id, "Channel Info Add", |m| {
-        while m.map(added).is_some() && added < 99 {
-            added += 1;
-        }
-        m.ensure_map(added);
-        Ok(())
-    })?;
+    let mesh = &state.scene.eval_mesh(id).value.mesh;
+    let added = mesh.texture_maps().map(|(c, _)| *c).max().unwrap_or(0) + 1;
+    push_channel_modifier(state, id, "Channel Info Add", loom_scene::Modifier::UvwMappingAdd)?;
     Ok(json!({ "id": id.0, "added": added }))
 }
 
@@ -977,7 +956,7 @@ fn uvw_remove(state: &mut AppState, mode: &str, set_gray: bool) -> Result<Value,
                 let after_stack: Vec<_> = n
                     .modifiers
                     .iter()
-                    .filter(|s| !matches!(s.modifier, loom_scene::Modifier::UnwrapUVW(_) | loom_scene::Modifier::UVWMap { .. } | loom_scene::Modifier::UVWXForm { .. } | loom_scene::Modifier::UvwMappingAdd | loom_scene::Modifier::UvwMappingClear { .. } | loom_scene::Modifier::MapScaler { .. }))
+                    .filter(|s| !matches!(s.modifier, loom_scene::Modifier::UnwrapUVW(_) | loom_scene::Modifier::UVWMap { .. } | loom_scene::Modifier::UVWXForm { .. } | loom_scene::Modifier::UvwMappingAdd | loom_scene::Modifier::UvwMappingClear { .. } | loom_scene::Modifier::UvwMappingPaste { .. } | loom_scene::Modifier::MapScaler { .. }))
                     .cloned()
                     .collect();
                 if after_stack.len() != n.modifiers.len() {

@@ -17,6 +17,7 @@ pub mod constraint;
 pub mod edit_normals;
 pub mod select_mods;
 pub mod deform9;
+pub mod welder_quadify;
 pub mod mapping9;
 pub mod caches9;
 pub mod param;
