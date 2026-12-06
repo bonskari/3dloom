@@ -2413,7 +2413,7 @@ fn picks_at(app: &LoomApp, p: egui::Pos2, rect: egui::Rect, view: Mat4, proj: Ma
         return Vec::new();
     }
     let pick = pick_at(app, p, rect, view, proj, view_proj);
-    if pick.is_none() && mode == SelectionMode::Object {
+    if pick.is_none() && app.state.selection_mode == SelectionMode::Object {
         return target_line_picks(app, p, rect, view, proj);
     }
     pick.into_iter().collect()
