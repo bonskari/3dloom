@@ -322,6 +322,12 @@ fn editable_patch_hide_and_unhide_all_buttons() {
     h.click(h.find(Role::Button, "Unhide All").center());
     ctrl_click(&mut h, p);
     assert_eq!(h.sub_count(), 2);
+    // Unhide All works at the object level too.
+    h.click(h.find(Role::Button, "Hide").center());
+    h.key(egui::Key::Num4);
+    assert_eq!(h.app.state.selection_mode, loom_commands::SelectionMode::Object);
+    h.click(h.find(Role::Button, "Unhide All").center());
+    assert!(h.app.state.scene.node(id).unwrap().edit_patch().unwrap().patch.patches.iter().all(|q| !q.hidden));
 }
 
 /// A click with Ctrl held (adds to the selection).

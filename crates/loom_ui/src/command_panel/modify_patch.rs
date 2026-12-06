@@ -148,7 +148,7 @@ fn geometry(ui: &mut egui::Ui, app: &mut LoomApp) {
         });
         ui.horizontal(|ui| {
             ui.add_enabled_ui(has && level != 2, |ui| action(ui, app, "Hide", "Hide the selected patches (or those of the selected vertices / edges)", Command::PatchHide));
-            ui.add_enabled_ui(level > 0, |ui| action(ui, app, "Unhide All", "Show every hidden patch", Command::PatchUnhideAll));
+            action(ui, app, "Unhide All", "Show every hidden patch", Command::PatchUnhideAll);
         });
         // Detach (Patch / Element levels) with Copy.
         let copy_id = egui::Id::new("patch_detach_copy");
