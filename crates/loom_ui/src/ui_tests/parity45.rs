@@ -214,9 +214,19 @@ fn attribute_holder_holds_attributes_that_drive_wired_parameters() {
     assert_eq!(h.app.state.scene.node(id).unwrap().active_entry, Some(0));
     menu_path(&mut h, &["Animation", "Parameter Editor..."]);
     h.frames(2);
-    h.click(h.widget("Selected Object's Base Level").center());
+    let label = h.text_rects("Add to Type:");
+    assert_eq!(label.len(), 1, "the Add Parameter dialog is open");
+    let combo = h
+        .widgets
+        .iter()
+        .filter(|(r, _, w)| *r == Role::ComboBox && w.min.x >= label[0].max.x - 1.0 && (w.center().y - label[0].center().y).abs() < label[0].height())
+        .min_by(|a, b| a.2.min.x.total_cmp(&b.2.min.x))
+        .map(|w| w.2)
+        .expect("the Add to Type list");
+    h.click(combo.center());
     h.frames(1);
-    h.click(h.find_all(Role::Button, "Selected Object's Current Modifier").last().copied().expect("the Add to Type entry").center());
+    let item = h.find_all(Role::Button, "Selected Object's Current Modifier").into_iter().find(|r| r.min.y >= combo.max.y - 1.0).expect("the Add to Type entry");
+    h.click(item.center());
     h.frames(1);
     let name_field = h.widgets.iter().find(|w| w.0 == Role::TextInput).expect("the Name field").2;
     h.click(name_field.center());
