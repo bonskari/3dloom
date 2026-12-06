@@ -259,7 +259,7 @@ fn hi_solver_swivel_angle_manipulator() {
 }
 
 /// Clicks the Modifier List open (the combo left of the set button).
-fn open_modifier_list(h: &mut Harness) {
+pub(super) fn open_modifier_list(h: &mut Harness) {
     let set_button = h.find(Role::Button, "Show / hide the modifier button set");
     let list = h.widgets.iter().filter(|(r, _, w)| *r == Role::ComboBox && w.max.x <= set_button.min.x + 1.0 && (w.center().y - set_button.center().y).abs() < set_button.height()).max_by(|a, b| a.2.min.x.total_cmp(&b.2.min.x)).map(|w| w.2).expect("the Modifier List");
     h.click(list.center());

@@ -201,7 +201,7 @@ fn patch_deform_draws_its_gizmo_patch() {
     assert!(segment_points(&h, orange).len() >= 2 * 12 * 9, "the patch copy's twelve edges as curves");
     assert!(near(&h, Vec3::new(60.0 - 15.0, -15.0, 0.0)), "the copy's corner at the plane's pivot");
     assert!(!near(&h, Vec3::new(-15.0, -15.0, 0.0)), "not on the patch itself");
-    h.click_widget("Gizmo");
+    h.key(egui::Key::Num1);
     assert_eq!(h.app.state.scene.node(plane).unwrap().modifiers[0].sub_level, 1, "the Gizmo level");
     h.cmd(Command::MoveSelection { delta: [0.0, 0.0, 10.0], system: None });
     h.frames(1);
