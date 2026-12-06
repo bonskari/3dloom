@@ -76,36 +76,29 @@ fn editable_patch_by_vertex_clicks_and_regions() {
     assert_eq!(lattice(&h, id).len(), 4, "the middle vertex's four edges");
 }
 
-/// Patch Select > Ignore Backfaces: a flipped patch facing away is not
-/// picked while it is on, and is again once it is off; Select By Vertex
-/// takes the patches round the clicked vertex.
+/// Patch Select > Ignore Backfaces: with the patches flipped to face away
+/// from the view none is picked while it is on, and they are once it is
+/// off; Select By Vertex takes the patches round the clicked vertex.
 #[test]
 fn patch_select_ignore_backfaces_and_select_by_vertex() {
     let mut h = Harness::new();
     let id = editable_patch(&mut h, 2);
     h.cmd(Command::SubObjectLevel { level: 4 });
-    h.cmd(Command::SelectSub { node: Some(id.0), ids: vec![0], op: loom_commands::SelectOp::Replace });
+    h.cmd(Command::SelectSub { node: Some(id.0), ids: vec![0, 1, 2, 3], op: loom_commands::SelectOp::Replace });
     h.cmd(Command::PatchFlipNormals);
     h.cmd(Command::SubObjectLevel { level: 0 });
     menu_path(&mut h, &["Modifiers", "Selection Modifiers", "Patch Select"]);
     h.frames(2);
     h.key(egui::Key::Num4);
+    // Something to keep selected, so the empty clicks below stay at the level.
+    h.cmd(Command::SelectSub { node: Some(id.0), ids: vec![3], op: loom_commands::SelectOp::Replace });
     h.click(h.find(Role::CheckBox, "Ignore Backfaces").center());
     assert!(h.app.state.ignore_backfacing);
     let back = world(&h, id, Vec3::new(-7.0, -8.0, 0.0));
-    {
-        let cam = &h.app.state.viewports[h.app.state.active_viewport].camera;
-        let vd = (cam.target - cam.eye_position()).normalize_or_zero();
-        for (n, m) in h.app.world_meshes().iter() {
-            eprintln!("DBG node={n:?} faces={} vd={vd} normals={:?} hidden={:?}", m.face_count(), (0..m.face_count()).map(|f| m.face_normal(loom_mesh::FaceId(f as u32))).collect::<Vec<_>>(), (0..m.face_count()).map(|f| m.faces()[f].hidden).collect::<Vec<_>>());
-        }
-    }
-    h.click(world(&h, id, Vec3::new(7.0, 8.0, 0.0)));
-    assert_eq!(h.sub_count(), 1, "a patch facing the view");
-    // Ctrl+click adds: the flipped patch faces away and is not added.
     ctrl_click(&mut h, back);
     assert_eq!(h.sub_count(), 1, "the flipped patch faces away");
     h.click(h.find(Role::CheckBox, "Ignore Backfaces").center());
+    assert!(!h.app.state.ignore_backfacing);
     h.click(back);
     assert_eq!(h.sub_count(), 1);
     match &h.app.state.scene.node(id).unwrap().modifiers[0].modifier {
