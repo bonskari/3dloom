@@ -108,9 +108,9 @@ fn patch_deform_wsm_reads_the_offset_and_move_to_patch_takes_it_away() {
     // One undo step puts it back.
     execute(&mut s, Command::UndoSceneOperation).unwrap();
     assert_eq!(s.scene.node(plane).unwrap().transform.position.get(), Vec3::new(5.0, 0.0, 0.0));
-    // The object-space version has no Move To.
+    // The object-space version (inserted below the WSM, entry 0) has no Move To.
     execute(&mut s, Command::AddModifier { name: "PatchDeform".into() }).unwrap();
-    assert!(execute(&mut s, Command::ModifierMoveTo { index: 1 }).is_err());
+    assert!(execute(&mut s, Command::ModifierMoveTo { index: 0 }).is_err());
 }
 
 #[test]
