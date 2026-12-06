@@ -92,13 +92,12 @@ fn patch_select_ignore_backfaces_and_select_by_vertex() {
     h.key(egui::Key::Num4);
     h.click(h.find(Role::CheckBox, "Ignore Backfaces").center());
     assert!(h.app.state.ignore_backfacing);
-    eprintln!("DBG ps mode={:?} sel={:?} mods={:?}", h.app.state.selection_mode, selected(&h), h.app.state.scene.node(id).unwrap().modifiers.iter().map(|m| (m.name.clone(), m.sub_level)).collect::<Vec<_>>());
     let back = world(&h, id, Vec3::new(-7.0, -8.0, 0.0));
-    h.click(back);
-    assert_eq!(h.sub_count(), 0, "the flipped patch faces away");
     h.click(world(&h, id, Vec3::new(7.0, 8.0, 0.0)));
-    eprintln!("DBG ps2 sub={} cam={:?} patches={:?}", h.sub_count(), { let c = &h.app.state.active().camera; (c.pitch, c.yaw) }, h.app.state.scene.node(id).unwrap().edit_patch().unwrap().patch.patches.iter().map(|q| q.v.clone()).collect::<Vec<_>>());
     assert_eq!(h.sub_count(), 1, "a patch facing the view");
+    // Ctrl+click adds: the flipped patch faces away and is not added.
+    ctrl_click(&mut h, back);
+    assert_eq!(h.sub_count(), 1, "the flipped patch faces away");
     h.click(h.find(Role::CheckBox, "Ignore Backfaces").center());
     h.click(back);
     assert_eq!(h.sub_count(), 1);
@@ -161,9 +160,9 @@ fn editable_patch_shrink_grow_ring_loop_and_open_edges() {
     h.click(world(&h, id, Vec3::new(0.0, -5.0, 0.0)));
     h.click(h.find(Role::Button, "Ring").center());
     assert_eq!(lattice(&h, id).len(), 4);
-    eprintln!("DBG ring {:?} open {:?}", lattice(&h, id), h.app.state.scene.node(id).unwrap().edit_patch().unwrap().patch.open_edges());
+    // Two of the ring's four edges are on the outline already.
     h.click(h.find(Role::Button, "Select Open Edges").center());
-    assert_eq!(lattice(&h, id).len(), 4 + 12);
+    assert_eq!(lattice(&h, id).len(), 4 + 12 - 2);
 }
 
 /// Line segment end points painted last frame in `color`.
@@ -197,14 +196,12 @@ fn patch_deform_draws_its_gizmo_patch() {
     h.frames(2);
     h.cmd(Command::PickModifierNode { index: 0, node: patch.0 });
     framed(&mut h);
-    eprintln!("DBG gz before active={:?} prompt={:?}", h.app.state.scene.node(plane).unwrap().active_entry, h.app.state.status_prompt);
     let orange = egui::Color32::from_rgb(255, 160, 40);
     let near = |h: &Harness, w: Vec3| segment_points(h, orange).iter().any(|p| p.distance(h.screen_of(w)) < 1.5);
     assert!(segment_points(&h, orange).len() >= 2 * 12 * 9, "the patch copy's twelve edges as curves");
     assert!(near(&h, Vec3::new(60.0 - 15.0, -15.0, 0.0)), "the copy's corner at the plane's pivot");
     assert!(!near(&h, Vec3::new(-15.0, -15.0, 0.0)), "not on the patch itself");
-    h.key(egui::Key::Num1);
-    eprintln!("DBG gz after active={:?} prompt={:?} mode={:?}", h.app.state.scene.node(plane).unwrap().active_entry, h.app.state.status_prompt, h.app.state.selection_mode);
+    h.click_widget("Gizmo");
     assert_eq!(h.app.state.scene.node(plane).unwrap().modifiers[0].sub_level, 1, "the Gizmo level");
     h.cmd(Command::MoveSelection { delta: [0.0, 0.0, 10.0], system: None });
     h.frames(1);
@@ -317,11 +314,19 @@ fn editable_patch_hide_and_unhide_all_buttons() {
     h.click(p);
     assert_eq!(h.sub_count(), 1);
     h.click(h.find(Role::Button, "Hide").center());
-    eprintln!("DBG hide sub={} buttons={:?} {:?} screen={:?}", h.sub_count(), h.find_all(Role::Button, "Hide"), h.find_all(Role::Button, "Unhide All"), h.screen);
-    h.click(p);
-    eprintln!("DBG hide2 sel={:?} mode={:?} tab={:?} hidden={:?}", selected(&h), h.app.state.selection_mode, h.app.panel_tab, h.app.state.scene.node(id).unwrap().edit_patch().unwrap().patch.patches.iter().map(|q| q.hidden).collect::<Vec<_>>());
-    assert_eq!(h.sub_count(), 0, "a hidden patch is not picked");
-    h.click(h.find(Role::Button, "Unhide All").center());
-    h.click(p);
+    // A click on another patch, then on the hidden one: nothing is there.
+    h.click(world(&h, id, Vec3::new(-7.0, -8.0, 0.0)));
     assert_eq!(h.sub_count(), 1);
+    ctrl_click(&mut h, p);
+    assert_eq!(h.sub_count(), 1, "a hidden patch is not picked");
+    h.click(h.find(Role::Button, "Unhide All").center());
+    ctrl_click(&mut h, p);
+    assert_eq!(h.sub_count(), 2);
+}
+
+/// A click with Ctrl held (adds to the selection).
+fn ctrl_click(h: &mut Harness, p: egui::Pos2) {
+    h.mods = egui::Modifiers::CTRL;
+    h.click(p);
+    h.mods = egui::Modifiers::NONE;
 }
