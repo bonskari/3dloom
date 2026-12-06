@@ -367,8 +367,19 @@ impl PatchMesh {
             }
         }
         let loose = im.clone();
+        // A patch flipped against its neighbours would repeat a directed
+        // edge, which the half-edge cage cannot hold: such a patch goes in
+        // wound the other way (its polygon keeps its place and corners).
+        let mut used: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
         for p in &self.patches {
-            im.faces.push(IndexedFace { ids: p.v.clone(), smoothing_groups: p.smoothing_groups, material_id: p.material_id, hidden: p.hidden, ..Default::default() });
+            let n = p.v.len();
+            let directed = |v: &[u32]| (0..n).map(|k| (v[k], v[(k + 1) % n])).collect::<Vec<_>>();
+            let mut ids = p.v.clone();
+            if directed(&ids).iter().any(|e| used.contains(e)) {
+                ids.reverse();
+            }
+            used.extend(directed(&ids));
+            im.faces.push(IndexedFace { ids, smoothing_groups: p.smoothing_groups, material_id: p.material_id, hidden: p.hidden, ..Default::default() });
         }
         im.build().or_else(|_| loose.build()).unwrap_or_default()
     }

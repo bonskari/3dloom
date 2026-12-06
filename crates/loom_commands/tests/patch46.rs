@@ -200,3 +200,17 @@ fn patch_hide_and_unhide_all() {
     execute(&mut s, Command::PatchUnhideAll).unwrap();
     assert_eq!(shown(&s), all);
 }
+
+#[test]
+fn flipping_one_patch_keeps_every_patch_pickable() {
+    let mut s = AppState::new();
+    let id = editable_patch(&mut s, 2, 0.0);
+    execute(&mut s, Command::SubObjectLevel { level: 4 }).unwrap();
+    execute(&mut s, Command::SelectSub { node: Some(id.0), ids: vec![0], op: SelectOp::Replace }).unwrap();
+    execute(&mut s, Command::PatchFlipNormals).unwrap();
+    // Before, the flipped patch against its neighbours left the cage with no polygons at all.
+    let cage = s.scene.node(id).unwrap().cage_mesh().into_owned();
+    assert_eq!(cage.face_count(), 4);
+    execute(&mut s, Command::SelectSub { node: Some(id.0), ids: vec![2], op: SelectOp::Replace }).unwrap();
+    assert_eq!(loom_commands::patch_edit::selected_lattice_ids(&s, id), vec![2]);
+}
