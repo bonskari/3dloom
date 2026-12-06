@@ -134,3 +134,69 @@ fn path_deform_wsm_move_to_path_puts_the_object_at_the_path_start() {
     let along = w.transform_vector3(Vec3::Z).normalize();
     assert!(along.dot(Vec3::Y).abs() > 0.99, "Z along the circle's tangent at its start: {along}");
 }
+
+#[test]
+fn patch_break_splits_a_vertex_between_its_patches() {
+    let mut s = AppState::new();
+    let id = editable_patch(&mut s, 2, 0.0);
+    execute(&mut s, Command::SubObjectLevel { level: 1 }).unwrap();
+    // The middle vertex (4) of the 3 × 3 lattice is used by all four patches.
+    execute(&mut s, Command::SelectSub { node: Some(id.0), ids: vec![4], op: SelectOp::Replace }).unwrap();
+    execute(&mut s, Command::PatchBreak).unwrap();
+    let pm = s.scene.node(id).unwrap().edit_patch().unwrap().patch.clone();
+    assert_eq!(pm.verts.len(), 9 + 3, "one vertex per patch there");
+    assert_eq!(pm.patches.len(), 4);
+    // Each patch now has its own corner there: moving one leaves the others.
+    let mid: Vec<u32> = (0..pm.verts.len() as u32).filter(|v| pm.verts[*v as usize] == Vec3::ZERO).collect();
+    assert_eq!(mid.len(), 4);
+    assert!(mid.iter().all(|v| pm.patches.iter().filter(|p| p.v.contains(v)).count() == 1));
+    assert_eq!(pm.open_edges().len(), 8 + 8, "the four inner edges came apart");
+    // A corner of the grid belongs to one patch: nothing to break.
+    execute(&mut s, Command::SelectSub { node: Some(id.0), ids: vec![0], op: SelectOp::Replace }).unwrap();
+    assert!(execute(&mut s, Command::PatchBreak).is_err());
+}
+
+#[test]
+fn patch_detach_moves_or_copies_patches_to_a_new_object() {
+    let mut s = AppState::new();
+    let id = editable_patch(&mut s, 2, 0.0);
+    execute(&mut s, Command::SubObjectLevel { level: 4 }).unwrap();
+    execute(&mut s, Command::SelectSub { node: Some(id.0), ids: vec![0, 1], op: SelectOp::Replace }).unwrap();
+    execute(&mut s, Command::PatchDetach { name: Some("Lid".into()), copy: true }).unwrap();
+    assert_eq!(s.scene.node(id).unwrap().edit_patch().unwrap().patch.patches.len(), 4, "Copy leaves the originals");
+    let lid = s.scene.nodes().find(|n| n.name == "Lid").unwrap();
+    assert_eq!(lid.object.patch().unwrap().patch.patches.len(), 2);
+    assert_eq!(lid.object.patch().unwrap().patch.verts.len(), 6, "two patches side by side");
+    execute(&mut s, Command::SelectSub { node: Some(id.0), ids: vec![3], op: SelectOp::Replace }).unwrap();
+    execute(&mut s, Command::PatchDetach { name: None, copy: false }).unwrap();
+    assert_eq!(s.scene.node(id).unwrap().edit_patch().unwrap().patch.patches.len(), 3, "moved out");
+    assert!(s.scene.nodes().any(|n| n.name.starts_with("Object") && n.object.patch().is_some_and(|p| p.patch.patches.len() == 1)));
+    // One undo takes the detach back.
+    execute(&mut s, Command::UndoSceneOperation).unwrap();
+    assert_eq!(s.scene.node(id).unwrap().edit_patch().unwrap().patch.patches.len(), 4);
+}
+
+#[test]
+fn patch_hide_and_unhide_all() {
+    let mut s = AppState::new();
+    let id = editable_patch(&mut s, 2, 0.0);
+    let shown = |s: &AppState| s.scene.eval_mesh(id).value.mesh.faces().iter().filter(|f| !f.hidden).count();
+    let all = shown(&s);
+    // Vertex level: hiding a corner vertex hides its one patch.
+    execute(&mut s, Command::SubObjectLevel { level: 1 }).unwrap();
+    execute(&mut s, Command::SelectSub { node: Some(id.0), ids: vec![0], op: SelectOp::Replace }).unwrap();
+    execute(&mut s, Command::PatchHide).unwrap();
+    let pm = s.scene.node(id).unwrap().edit_patch().unwrap().patch.clone();
+    assert_eq!(pm.patches.iter().filter(|p| p.hidden).count(), 1);
+    assert_eq!(shown(&s), all * 3 / 4, "its surface is not drawn");
+    // Its lattice corner can no longer be picked.
+    execute(&mut s, Command::SelectSub { node: Some(id.0), ids: vec![0], op: SelectOp::Replace }).unwrap();
+    let cage = s.scene.node(id).unwrap().cage_mesh().into_owned();
+    assert!(cage.vertices()[0].hidden && !cage.vertices()[4].hidden);
+    // Hiding every patch is refused.
+    execute(&mut s, Command::SubObjectLevel { level: 4 }).unwrap();
+    execute(&mut s, Command::SelectSub { node: Some(id.0), ids: vec![1, 2, 3], op: SelectOp::Replace }).unwrap();
+    assert!(execute(&mut s, Command::PatchHide).is_err());
+    execute(&mut s, Command::PatchUnhideAll).unwrap();
+    assert_eq!(shown(&s), all);
+}

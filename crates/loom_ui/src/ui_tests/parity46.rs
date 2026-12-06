@@ -249,3 +249,72 @@ fn path_deform_wsm_move_to_path_button() {
     let p = h.app.state.scene.object_matrix(b).w_axis.truncate();
     assert!((p - Vec3::new(250.0, 0.0, 0.0)).length() < 1e-3, "{p}");
 }
+
+/// Editable Patch > Selection > Filter at the Vertex level: with Vectors on
+/// (the default) a click on a handle takes it; Vectors off leaves handles
+/// alone and greys Vertices out (one stays on); Vertices off leaves the
+/// vertices alone.
+#[test]
+fn editable_patch_filter_vertices_and_vectors() {
+    let mut h = Harness::new();
+    let id = editable_patch(&mut h, 1);
+    let (nv, handle, corner) = {
+        let pm = &h.app.state.scene.node(id).unwrap().edit_patch().unwrap().patch;
+        (pm.verts.len() as u32, pm.vecs[pm.edges[0].vec[0] as usize], pm.verts[pm.edges[0].v[0] as usize])
+    };
+    h.key(egui::Key::Num1);
+    let picked = |h: &Harness| -> Vec<u32> { h.app.state.sub_selection.iter().filter_map(|(_, s)| match s { loom_commands::SubObjectId::Vertex(v) => Some(v.0), _ => None }).collect() };
+    h.click(world(&h, id, handle));
+    assert!(matches!(picked(&h).as_slice(), [v] if *v >= nv), "a handle: {:?}", picked(&h));
+    h.click(h.find(Role::CheckBox, "Vectors").center());
+    assert!(!h.app.state.mesh_patch.filter_vectors);
+    h.click(world(&h, id, handle));
+    assert!(picked(&h).is_empty(), "handles are filtered out");
+    h.click(h.find(Role::CheckBox, "Vertices").center());
+    assert!(h.app.state.mesh_patch.filter_vertices, "the last one on cannot be turned off");
+    h.click(world(&h, id, corner));
+    assert_eq!(picked(&h).len(), 1);
+    h.click(h.find(Role::CheckBox, "Vectors").center());
+    h.click(h.find(Role::CheckBox, "Vertices").center());
+    assert!(!h.app.state.mesh_patch.filter_vertices);
+    h.click(world(&h, id, corner));
+    assert!(picked(&h).is_empty(), "vertices are filtered out");
+}
+
+/// Editable Patch > Geometry: Break at the Vertex level opens the middle
+/// vertex; Detach with Copy at the Patch level makes a new patch object and
+/// keeps the patch.
+#[test]
+fn editable_patch_break_and_detach_buttons() {
+    let mut h = Harness::new();
+    let id = editable_patch(&mut h, 2);
+    h.key(egui::Key::Num1);
+    h.click(world(&h, id, Vec3::ZERO));
+    h.click(h.find(Role::Button, "Break").center());
+    assert_eq!(h.app.state.scene.node(id).unwrap().edit_patch().unwrap().patch.verts.len(), 12);
+    h.key(egui::Key::Num4);
+    h.click(world(&h, id, Vec3::new(7.0, 8.0, 0.0)));
+    let before = h.app.state.scene.nodes().count();
+    h.click(h.find(Role::CheckBox, "Copy").center());
+    h.click(h.find(Role::Button, "Detach").center());
+    assert_eq!(h.app.state.scene.nodes().count(), before + 1, "a new object");
+    assert_eq!(h.app.state.scene.node(id).unwrap().edit_patch().unwrap().patch.patches.len(), 4, "copied, not moved");
+}
+
+/// Editable Patch > Geometry > Hide at the Patch level: the clicked patch
+/// goes from the view and cannot be clicked; Unhide All brings it back.
+#[test]
+fn editable_patch_hide_and_unhide_all_buttons() {
+    let mut h = Harness::new();
+    let id = editable_patch(&mut h, 2);
+    h.key(egui::Key::Num4);
+    let p = world(&h, id, Vec3::new(7.0, 8.0, 0.0));
+    h.click(p);
+    assert_eq!(h.sub_count(), 1);
+    h.click(h.find(Role::Button, "Hide").center());
+    h.click(p);
+    assert_eq!(h.sub_count(), 0, "a hidden patch is not picked");
+    h.click(h.find(Role::Button, "Unhide All").center());
+    h.click(p);
+    assert_eq!(h.sub_count(), 1);
+}

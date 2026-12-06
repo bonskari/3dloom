@@ -3056,7 +3056,9 @@ fn draw_patch_lattice(painter: &egui::Painter, app: &LoomApp, view_proj: Mat4, v
         let world = app.state.scene.world_matrix(*id);
         let at = |v: glam::Vec3| project_world_to_screen(world.transform_point3(v), view_proj, viewport_rect);
         let pm = &p.patch;
-        for e in &pm.edges {
+        // Edges of hidden patches only are not drawn.
+        let shown: std::collections::BTreeSet<(u32, u32)> = pm.patches.iter().filter(|q| !q.hidden).flat_map(|q| (0..q.v.len()).map(|k| { let (a, b) = (q.v[k], q.v[(k + 1) % q.v.len()]); (a.min(b), a.max(b)) }).collect::<Vec<_>>()).collect();
+        for e in pm.edges.iter().filter(|e| shown.contains(&(e.v[0].min(e.v[1]), e.v[0].max(e.v[1])))) {
             let pts = [pm.verts[e.v[0] as usize], pm.vecs[e.vec[0] as usize], pm.vecs[e.vec[1] as usize], pm.verts[e.v[1] as usize]];
             let s: Vec<Option<egui::Pos2>> = pts.iter().map(|q| at(*q)).collect();
             for (k, stroke) in [(0, handle), (1, lattice), (2, handle)] {

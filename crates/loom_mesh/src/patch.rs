@@ -28,6 +28,9 @@ pub struct Patch {
     pub smoothing_groups: u32,
     #[serde(default = "one_u16")]
     pub material_id: u16,
+    /// Geometry > Hide: the patch is not drawn, rendered or picked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 fn one_u32() -> u32 {
@@ -39,7 +42,7 @@ fn one_u16() -> u16 {
 
 impl Patch {
     pub fn new(v: Vec<u32>) -> Self {
-        Self { v, smoothing_groups: 1, material_id: 1 }
+        Self { v, smoothing_groups: 1, material_id: 1, hidden: false }
     }
     pub fn is_quad(&self) -> bool {
         self.v.len() == 4
@@ -269,7 +272,7 @@ impl PatchMesh {
                 }
                 id
             };
-            let face = |ids: Vec<u32>| IndexedFace { ids, smoothing_groups: p.smoothing_groups, material_id: p.material_id, ..Default::default() };
+            let face = |ids: Vec<u32>| IndexedFace { ids, smoothing_groups: p.smoothing_groups, material_id: p.material_id, hidden: p.hidden, ..Default::default() };
             if p.is_quad() {
                 let v = &p.v;
                 let net = self.quad_net(p);
@@ -344,9 +347,28 @@ impl PatchMesh {
             let id = im.add_vertex(*p, None);
             im.keep.insert(id);
         }
+        // Vertices and handles of hidden patches only are hidden too.
+        if self.patches.iter().any(|p| p.hidden) {
+            let nv = self.verts.len();
+            let mut shown = vec![false; nv + self.vecs.len()];
+            for p in self.patches.iter().filter(|p| !p.hidden) {
+                for k in 0..p.v.len() {
+                    shown[p.v[k] as usize] = true;
+                    if let Some((e, _)) = self.edge_index(p.v[k], p.v[(k + 1) % p.v.len()]) {
+                        for h in self.edges[e].vec {
+                            shown[nv + h as usize] = true;
+                        }
+                    }
+                }
+            }
+            let used: BTreeSet<u32> = self.patches.iter().flat_map(|p| p.v.iter().copied()).collect();
+            for (i, a) in im.vattrs.iter_mut().enumerate() {
+                a.3 = !shown[i] && (i >= nv || used.contains(&(i as u32)));
+            }
+        }
         let loose = im.clone();
         for p in &self.patches {
-            im.faces.push(IndexedFace { ids: p.v.clone(), smoothing_groups: p.smoothing_groups, material_id: p.material_id, ..Default::default() });
+            im.faces.push(IndexedFace { ids: p.v.clone(), smoothing_groups: p.smoothing_groups, material_id: p.material_id, hidden: p.hidden, ..Default::default() });
         }
         im.build().or_else(|_| loose.build()).unwrap_or_default()
     }
@@ -493,6 +515,52 @@ impl PatchMesh {
                 r
             })
             .collect()
+    }
+
+    /// A copy holding only the patches `ids` (Detach), with what they use.
+    pub fn extract(&self, ids: &[usize]) -> PatchMesh {
+        let keep: BTreeSet<usize> = ids.iter().copied().filter(|p| *p < self.patches.len()).collect();
+        let mut out = self.clone();
+        let mut i = 0;
+        out.patches.retain(|_| {
+            let k = keep.contains(&i);
+            i += 1;
+            k
+        });
+        out.compact();
+        out
+    }
+
+    /// Break (vertex level): each patch past the first using vertex `v` gets
+    /// its own copy of it, with its own copies of the edges (and their
+    /// handles) at it, so the patches come apart there. Returns how many
+    /// vertices were added.
+    pub fn break_vertex(&mut self, v: u32) -> usize {
+        let users: Vec<usize> = (0..self.patches.len()).filter(|p| self.patches[*p].v.contains(&v)).collect();
+        let mut added = 0;
+        for &p in users.iter().skip(1) {
+            let nv = self.verts.len() as u32;
+            self.verts.push(self.verts[v as usize]);
+            let corners = self.patches[p].v.clone();
+            let n = corners.len();
+            let k = corners.iter().position(|c| *c == v).expect("the patch uses the vertex");
+            for other in [corners[(k + n - 1) % n], corners[(k + 1) % n]] {
+                // The patch's edge to its neighbour corner, rebuilt on the copy with the same handles.
+                let Some((e, rev)) = self.edge_index(v, other) else { continue };
+                let old = self.edges[e].clone();
+                let (h_v, h_o) = if rev { (old.vec[1], old.vec[0]) } else { (old.vec[0], old.vec[1]) };
+                let h0 = self.vecs.len() as u32;
+                self.vecs.push(self.vecs[h_v as usize]);
+                self.vecs.push(self.vecs[h_o as usize]);
+                if self.edge_index(nv, other).is_none() {
+                    self.edges.push(PatchEdge { v: [nv, other], vec: [h0, h0 + 1] });
+                }
+            }
+            self.patches[p].v[k] = nv;
+            added += 1;
+        }
+        self.compact();
+        added
     }
 
     /// Delete (vertex level): the patches using the vertices go.

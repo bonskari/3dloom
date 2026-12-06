@@ -856,7 +856,7 @@ commands! {
     DeleteModifierSet => "Delete Modifier Set", Loom, "Configure Modifier Sets > Delete: drop the saved set `name` (no undo, as in the reference)." { name: String };
     ConfigureModifierSetsDialog => "Configure Modifier Sets Dialog", MainUI, "Open the Configure Modifier Sets dialog.";
     PickModifierNode => "Pick Modifier Node", Loom, "Linked XForm > Pick Control Object / Preserve > Pick Original: the node stack entry `index` follows or references." { index: u32, node: u64 };
-    ModifierMoveTo => "Modifier Move To", Loom, "PathDeform (WSM) > Move to Path / PatchDeform (WSM) > Move To Patch on stack entry `index`: the object moves to the start of the path (its deform axis along the path) or onto the patch (its position and orientation); Auto Key keys it.";
+    ModifierMoveTo => "Modifier Move To", Loom, "PathDeform (WSM) > Move to Path / PatchDeform (WSM) > Move To Patch on stack entry `index`: the object moves to the start of the path (its deform axis along the path) or onto the patch (its position and orientation); Auto Key keys it." { index: u32 };
     UsePivotPointsToggle => "Use Pivot Points Toggle", Loom, "Modifier List > Use Pivot Points (several objects selected): on, a modifier added works about each object's pivot; off, one modifier works about the selection's centre across all of them.";
     ShowAllSetsInListToggle => "Show All Sets in List Toggle", Loom, "Configure Modifier Sets menu > Show All Sets in List: the Modifier List groups the modifiers under each modifier set's name.";
     ModifierSetButtonsToggle => "Modifier Set Buttons Toggle", Loom, "Show / hide the modifier button set.";
@@ -2218,6 +2218,10 @@ commands! {
     PatchExtrude => "Patch Extrude", Loom, "Editable Patch > Geometry (Patch) > Extrude & Bevel: the selected patches extrude by `amount` along their normals and their outline grows by `outline`." { amount: f32, outline: f32 };
     PatchRelax => "Patch Relax", Loom, "Editable Patch > Surface > Relax: the selected vertices (all when none) move toward their neighbours by Relax Value, Iterations times (Keep Boundary Points Fixed).";
     PatchFlipNormals => "Patch Flip Normals", Loom, "Editable Patch > Surface Properties (Patch) > Flip: the selected patches turn over.";
+    PatchBreak => "Patch Break", Loom, "Editable Patch > Geometry (Vertex) > Break: each selected vertex splits into one per patch using it, so the patches come apart there.";
+    PatchDetach => "Patch Detach", Loom, "Editable Patch > Geometry (Patch / Element) > Detach: the selected patches become a new Editable Patch named `name` (default Object##); with `copy` the originals stay." { name: Option<String>, copy: bool };
+    PatchHide => "Patch Hide", Loom, "Editable Patch > Geometry > Hide: the selected patches, or the patches of the selected vertices / edges, are hidden (one patch at least stays shown).";
+    PatchUnhideAll => "Patch Unhide All", Loom, "Editable Patch > Geometry > Unhide All: every hidden patch is shown again.";
     PatchSelectOpenEdges => "Patch Select Open Edges", Loom, "Patch Select / Editable Patch at the Edge level > Select Open Edges: adds the edges used by one patch only.";
     PatchGetSelection => "Patch Get Selection", Loom, "Patch Select > Get from Other Levels: adds the sub-objects of the current level that contain the last selection made at level `from` (1 Vertex, 3 Edge, 4 Patch)." { from: u32 };
     PatchSelectById => "Patch Select By ID", Loom, "Patch Select / Editable Patch at the Patch or Element level > Select by Material ID: the patches with material ID `id` (`op` add keeps the selection, subtract removes them)." { id: u32, op: SelectOp };

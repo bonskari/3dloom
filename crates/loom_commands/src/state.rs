@@ -127,6 +127,10 @@ pub struct MeshPatchSettings {
     pub relax_iterations: u32,
     /// Editable Patch > Surface > Keep Boundary Points Fixed.
     pub relax_keep_boundary: bool,
+    /// Editable Patch > Selection > Filter (Vertex level): vertices and
+    /// vectors (handles) can be picked; never both off.
+    pub filter_vertices: bool,
+    pub filter_vectors: bool,
 }
 
 impl Default for MeshPatchSettings {
@@ -150,6 +154,8 @@ impl Default for MeshPatchSettings {
             relax_amount: 0.5,
             relax_iterations: 1,
             relax_keep_boundary: true,
+            filter_vertices: true,
+            filter_vectors: true,
         }
     }
 }

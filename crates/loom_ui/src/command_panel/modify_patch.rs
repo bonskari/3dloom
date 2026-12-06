@@ -31,6 +31,19 @@ fn selection(ui: &mut egui::Ui, app: &mut LoomApp) {
             }
         });
         named_selections(ui, app, level);
+        // Filter (Vertex level): what a pick can take; one always stays on.
+        ui.label("Filter");
+        ui.add_enabled_ui(level == 1, |ui| {
+            ui.horizontal(|ui| {
+                let (mut v, mut h) = (app.state.mesh_patch.filter_vertices, app.state.mesh_patch.filter_vectors);
+                if ui.add_enabled(h, egui::Checkbox::new(&mut v, "Vertices")).changed() {
+                    let _ = app.dispatch(Command::MeshPatchSetting { name: "Filter Vertices".into(), value: v as u8 as f64 });
+                }
+                if ui.add_enabled(app.state.mesh_patch.filter_vertices, egui::Checkbox::new(&mut h, "Vectors")).changed() {
+                    let _ = app.dispatch(Command::MeshPatchSetting { name: "Filter Vectors".into(), value: h as u8 as f64 });
+                }
+            });
+        });
         by_vertex_and_backfacing(ui, app, level, "By Vertex", "Ignore Backfacing", matches!(level, 2..=4));
         // Shrink / Grow (not at the Handle level), Ring / Loop (Edge level).
         ui.horizontal(|ui| {
@@ -129,7 +142,28 @@ fn geometry(ui: &mut egui::Ui, app: &mut LoomApp) {
                 let _ = app.dispatch(Command::MeshPatchSetting { name: "Patch Weld Threshold".into(), value: t as f64 });
             }
         });
-        ui.add_enabled_ui(has && level != 2, |ui| action(ui, app, "Delete", "Delete the patches of the selection", Command::PatchDelete));
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(has && level != 2, |ui| action(ui, app, "Delete", "Delete the patches of the selection", Command::PatchDelete));
+            ui.add_enabled_ui(has && level == 1, |ui| action(ui, app, "Break", "Split each selected vertex into one per patch using it", Command::PatchBreak));
+        });
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(has && level != 2, |ui| action(ui, app, "Hide", "Hide the selected patches (or those of the selected vertices / edges)", Command::PatchHide));
+            ui.add_enabled_ui(level > 0, |ui| action(ui, app, "Unhide All", "Show every hidden patch", Command::PatchUnhideAll));
+        });
+        // Detach (Patch / Element levels) with Copy.
+        let copy_id = egui::Id::new("patch_detach_copy");
+        let mut copy: bool = ui.ctx().data(|d| d.get_temp(copy_id)).unwrap_or(false);
+        ui.add_enabled_ui(matches!(level, 4 | 5), |ui| {
+            ui.horizontal(|ui| {
+                if ui.add_enabled(has, egui::Button::new("Detach")).on_hover_text("Detach the selected patches as a new patch object").clicked() {
+                    if let Err(e) = app.dispatch(Command::PatchDetach { name: None, copy }) {
+                        app.state.status_prompt = e;
+                    }
+                }
+                ui.checkbox(&mut copy, "Copy");
+            });
+        });
+        ui.ctx().data_mut(|d| d.insert_temp(copy_id, copy));
         ui.label("Extrude & Bevel");
         ui.add_enabled_ui(matches!(level, 4 | 5), |ui| {
             ui.horizontal(|ui| {

@@ -262,6 +262,10 @@ fn setting(state: &mut AppState, name: &str, value: f64) -> Result<Value, String
         "Relax Value" => s.relax_amount = v.clamp(-1.0, 1.0),
         "Relax Iterations" => s.relax_iterations = (value.round().max(0.0) as u32).min(1000),
         "Keep Boundary Points Fixed" => s.relax_keep_boundary = b,
+        // Filter: one of the two always stays on.
+        "Filter Vertices" if b || s.filter_vectors => s.filter_vertices = b,
+        "Filter Vectors" if b || s.filter_vertices => s.filter_vectors = b,
+        "Filter Vertices" | "Filter Vectors" => return Err("Filter: Vertices and Vectors cannot both be off".into()),
         _ => return Err(format!("no Editable Mesh / Patch setting {name:?}")),
     }
     Ok(json!({ "settings": serde_json::to_value(&state.mesh_patch).unwrap_or_default() }))

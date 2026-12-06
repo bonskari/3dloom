@@ -8,12 +8,12 @@ use crate::state::{AppState, SelectionMode, SubObjectId};
 use loom_mesh::patch::PatchMesh;
 use loom_mesh::{FaceId, HalfEdgeId, VertexId};
 use loom_scene::{Change, Node, NodeId, ObjectKind, PatchObject};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 pub fn handles(c: &Command) -> bool {
     use Command as C;
-    matches!(c, C::PatchAddTri | C::PatchAddQuad | C::PatchWeld | C::PatchDelete | C::PatchExtrude { .. } | C::PatchRelax | C::PatchFlipNormals | C::PatchSelectOpenEdges | C::PatchGetSelection { .. } | C::PatchSelectById { .. })
+    matches!(c, C::PatchAddTri | C::PatchAddQuad | C::PatchWeld | C::PatchDelete | C::PatchExtrude { .. } | C::PatchRelax | C::PatchFlipNormals | C::PatchBreak | C::PatchDetach { .. } | C::PatchHide | C::PatchUnhideAll | C::PatchSelectOpenEdges | C::PatchGetSelection { .. } | C::PatchSelectById { .. })
 }
 
 pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
@@ -72,6 +72,45 @@ pub fn execute(state: &mut AppState, cmd: Command) -> Result<Value, String> {
                 return Err("select patches first".into());
             }
             pm.flip(&sel.patches);
+            Ok(())
+        }),
+        C::PatchBreak => {
+            let r = edit(state, "Break", |pm, sel| {
+                if sel.verts.is_empty() {
+                    return Err("Break: select vertices first".into());
+                }
+                let added: usize = sel.verts.iter().map(|v| pm.break_vertex(*v)).sum();
+                if added == 0 {
+                    return Err("Break: the selected vertices are used by one patch each".into());
+                }
+                Ok(())
+            });
+            state.sub_selection.clear();
+            r
+        }
+        C::PatchDetach { name, copy } => detach(state, name, copy),
+        C::PatchHide => {
+            let r = edit(state, "Hide", |pm, sel| {
+                let hide = pm.patches_of_selection(&sel.verts, &sel.edges, &sel.patches);
+                if hide.is_empty() {
+                    return Err("Hide: select sub-objects first".into());
+                }
+                if pm.patches.iter().enumerate().all(|(i, p)| p.hidden || hide.contains(&i)) {
+                    return Err("Hide: at least one patch must stay visible".into());
+                }
+                for i in hide {
+                    pm.patches[i].hidden = true;
+                }
+                Ok(())
+            });
+            state.sub_selection.clear();
+            r
+        }
+        C::PatchUnhideAll => edit(state, "Unhide All", |pm, _| {
+            if !pm.patches.iter().any(|p| p.hidden) {
+                return Err("Unhide All: nothing is hidden".into());
+            }
+            pm.patches.iter_mut().for_each(|p| p.hidden = false);
             Ok(())
         }),
         C::PatchSelectOpenEdges => {
@@ -191,6 +230,42 @@ fn edit(state: &mut AppState, label: &str, mut f: impl FnMut(&mut PatchMesh, &Pa
     Ok(selection_json(state))
 }
 
+/// Detach: the selected patches of the first selected patch object leave
+/// as a new Editable Patch in the same place (its View Steps kept); Copy
+/// leaves the originals.
+fn detach(state: &mut AppState, name: Option<String>, copy: bool) -> Result<Value, String> {
+    if !matches!(patch_level(state), 4 | 5) {
+        return Err("Detach: go to the Patch or Element level".into());
+    }
+    let id = state.selection.iter().copied().find(|id| state.scene.node(*id).is_some_and(|n| n.edit_patch().is_some())).ok_or("Detach: select an Editable Patch")?;
+    let node = state.scene.node(id).ok_or("missing node")?;
+    let obj = node.edit_patch().ok_or("not a patch")?.clone();
+    let sel_ids: BTreeSet<SubObjectId> = state.sub_selection.iter().filter(|(n, _)| *n == id).map(|(_, s)| s).collect();
+    let sel = resolve(node, &obj.patch, &sel_ids);
+    if sel.patches.is_empty() {
+        return Err("Detach: select patches first".into());
+    }
+    let part = obj.patch.extract(&sel.patches);
+    let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| state.scene.next_name("Object"));
+    let mut new_node = Node::new(&name, ObjectKind::EditablePatch(obj.with_patch(part)));
+    new_node.transform = node.transform.clone();
+    new_node.object_offset = node.object_offset.clone();
+    new_node.inherit = node.inherit;
+    new_node.layer = node.layer;
+    new_node.parent = node.parent;
+    new_node.wire_color = node.wire_color;
+    let mut changes = Vec::new();
+    if !copy {
+        let mut rest = obj.patch.clone();
+        rest.delete_patches(&sel.patches);
+        changes.push(replace_patch_change(node, obj.with_patch(rest)));
+    }
+    changes.push(Change::AddNode(new_node));
+    commit(state, "Detach", Change::Group(changes))?;
+    state.sub_selection.clear();
+    Ok(json!({ "detached": name }))
+}
+
 /// Delete at a patch level: the patches of the selected vertices, edges or patches.
 pub fn delete_selection(state: &mut AppState) -> Result<Value, String> {
     let r = edit(state, "Delete", |pm, sel| {
@@ -213,13 +288,17 @@ pub fn select_sub(state: &mut AppState, node: NodeId, ids: &[u32], op: SelectOp)
     let cage = n.cage_mesh().into_owned();
     let nv = pm.verts.len() as u32;
     let handles = state.mesh_patch.handle_level;
+    // Filter (Editable / Edit Patch): at the Vertex level vectors can be
+    // picked too, and vertices can be left out.
+    let filter = !n.patch_select_active();
+    let (verts_on, vecs_on) = if filter { (state.mesh_patch.filter_vertices, state.mesh_patch.filter_vectors) } else { (true, false) };
     if op == SelectOp::Replace {
         state.sub_selection.clear();
     }
     for raw in ids {
         let picked: Vec<SubObjectId> = match state.selection_mode {
             SelectionMode::Vertex if handles => (*raw >= nv && (*raw as usize) < cage.vertex_count()).then_some(SubObjectId::Vertex(VertexId(*raw))).into_iter().collect(),
-            SelectionMode::Vertex => (*raw < nv).then_some(SubObjectId::Vertex(VertexId(*raw))).into_iter().collect(),
+            SelectionMode::Vertex => ((*raw < nv && verts_on) || (*raw >= nv && (*raw as usize) < cage.vertex_count() && vecs_on)).then_some(SubObjectId::Vertex(VertexId(*raw))).into_iter().collect(),
             SelectionMode::Edge | SelectionMode::Border => cage.canonical_edge_id(HalfEdgeId(*raw)).map(SubObjectId::Edge).into_iter().collect(),
             SelectionMode::Face => ((*raw as usize) < pm.patches.len()).then_some(SubObjectId::Face(FaceId(*raw))).into_iter().collect(),
             SelectionMode::Element if (*raw as usize) < pm.patches.len() => pm.element_of(*raw as usize).into_iter().map(|p| SubObjectId::Face(FaceId(p as u32))).collect(),
