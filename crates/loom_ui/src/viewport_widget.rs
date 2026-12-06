@@ -594,7 +594,7 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                         }
                     }
                     if slider_hit.is_none() && app.state.manipulate && pointer.button_pressed(egui::PointerButton::Primary) && response.hovered() && app.transform_drag.is_none() {
-                        if let Some(m) = manipulators(app).into_iter().find(|m| m.hits(&projection, p)) {
+                        if let Some(m) = manipulator_at(manipulators(app), &projection, p) {
                             app.manip_drag = Some(crate::ManipDrag { id: m.id, name: m.name, last: p, origin: m.origin, dir: m.dir, target: m.target, plane_up: m.plane_up });
                             app.state.undo.begin(m.name);
                         }
@@ -635,6 +635,8 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                                         let (u, v) = ((a - md.origin).normalize_or_zero(), (b - md.origin).normalize_or_zero());
                                         u.cross(v).dot(axis).atan2(u.dot(v)).to_degrees()
                                     }
+                                    // UVW Map handles slide along their edge in the gizmo plane.
+                                    (ManipTarget::ModifierParam { .. }, _) => (b - a).dot(md.dir),
                                     (_, Some(_)) => b.distance(md.origin) - a.distance(md.origin),
                                     _ => (b - a).dot(md.dir),
                                 };
@@ -1600,8 +1602,12 @@ pub fn show_one(ui: &mut egui::Ui, app: &mut LoomApp, index: usize, rect: egui::
                 }
             }
             if app.state.manipulate && is_active {
-                for m in manipulators(app) {
-                    draw_manipulator(&painter, &projection, &m, hover_pos, app.manip_drag.as_ref().is_some_and(|d| d.id == m.id && d.name == m.name && d.target == m.target));
+                let ms = manipulators(app);
+                // Only the one a press would take lights up under the pointer.
+                let under = hover_pos.and_then(|h| ms.iter().enumerate().filter_map(|(i, m)| m.hit_distance(&projection, h).map(|d| (d, i))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i)| i));
+                for (i, m) in ms.into_iter().enumerate() {
+                    let hover = hover_pos.filter(|_| under == Some(i));
+                    draw_manipulator(&painter, &projection, &m, hover, app.manip_drag.as_ref().is_some_and(|d| d.id == m.id && d.name == m.name && d.target == m.target));
                 }
             }
             if app.state.prefs.show_cross_hair && is_active {
@@ -3220,18 +3226,36 @@ impl Manipulator {
     /// Whether screen point `pos` is over the manipulator: its handle, or
     /// anywhere on a ring of its own plane.
     pub fn hits(&self, p: &Projection, pos: egui::Pos2) -> bool {
-        if p.screen(self.handle).is_some_and(|sp| sp.distance(pos) <= 8.0) {
-            return true;
-        }
-        let Some(pts) = self.outline() else { return false };
-        let pts: Vec<egui::Pos2> = pts.iter().filter_map(|w| p.screen(*w)).collect();
-        pts.windows(2).any(|w| {
-            let (a, b) = (w[0], w[1]);
-            let ab = b - a;
-            let t = ((pos - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
-            (a + ab * t).distance(pos) <= 5.0
-        })
+        self.hit_distance(p, pos).is_some()
     }
+
+    /// How far (pixels) `pos` is from the handle or the ring, when it is
+    /// over the manipulator.
+    pub fn hit_distance(&self, p: &Projection, pos: egui::Pos2) -> Option<f32> {
+        let handle = p.screen(self.handle).map(|sp| sp.distance(pos)).filter(|d| *d <= 8.0);
+        let ring = self.outline().and_then(|pts| {
+            let pts: Vec<egui::Pos2> = pts.iter().filter_map(|w| p.screen(*w)).collect();
+            pts.windows(2)
+                .map(|w| {
+                    let (a, b) = (w[0], w[1]);
+                    let ab = b - a;
+                    let t = ((pos - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
+                    (a + ab * t).distance(pos)
+                })
+                .filter(|d| *d <= 5.0)
+                .min_by(f32::total_cmp)
+        });
+        match (handle, ring) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+}
+
+/// The manipulator a press at `pos` takes: the nearest one under it
+/// (rings close together, such as a light's hotspot and falloff).
+pub fn manipulator_at(ms: Vec<Manipulator>, p: &Projection, pos: egui::Pos2) -> Option<Manipulator> {
+    ms.into_iter().filter_map(|m| m.hit_distance(p, pos).map(|d| (d, m))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, m)| m)
 }
 
 /// What a manipulator drag changes.
@@ -3570,11 +3594,11 @@ fn uvw_map_manipulators(app: &LoomApp, out: &mut Vec<Manipulator>) {
     let params = slot.modifier.parameters();
     let tip = |name: &str| Some(format!("{} {name}: {:.3}", node.name, float_of(params.clone(), name)));
     // The edge moves with the pointer: the size changes by twice the drag.
-    out.push(Manipulator { id, name: "Width", handle: at(Vec3::new(w, 0.0, z)), origin: at(Vec3::new(0.0, 0.0, z)), dir: x, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 2.0 / xs }, plane_up: None, tip: tip("Width") });
-    out.push(Manipulator { id, name: "Length", handle: at(Vec3::new(0.0, l, z)), origin: at(Vec3::new(0.0, 0.0, z)), dir: y, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 2.0 / ys }, plane_up: None, tip: tip("Length") });
+    out.push(Manipulator { id, name: "Width", handle: at(Vec3::new(w, 0.0, z)), origin: at(Vec3::new(0.0, 0.0, z)), dir: x, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 2.0 / xs }, plane_up: Some(y), tip: tip("Width") });
+    out.push(Manipulator { id, name: "Length", handle: at(Vec3::new(0.0, l, z)), origin: at(Vec3::new(0.0, 0.0, z)), dir: y, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 2.0 / ys }, plane_up: Some(x), tip: tip("Length") });
     let gap = 0.15;
-    out.push(Manipulator { id, name: "U Tile", handle: at(Vec3::new(w * (1.0 + gap), -l * 0.5, z)), origin: at(Vec3::new(w, -l * 0.5, z)), dir: x, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 1.0 / (width.get().max(1e-4) * xs) }, plane_up: None, tip: tip("U Tile") });
-    out.push(Manipulator { id, name: "V Tile", handle: at(Vec3::new(-w * 0.5, l * (1.0 + gap), z)), origin: at(Vec3::new(-w * 0.5, l, z)), dir: y, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 1.0 / (length.get().max(1e-4) * ys) }, plane_up: None, tip: tip("V Tile") });
+    out.push(Manipulator { id, name: "U Tile", handle: at(Vec3::new(w * (1.0 + gap), -l * 0.5, z)), origin: at(Vec3::new(w, -l * 0.5, z)), dir: x, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 1.0 / (width.get().max(1e-4) * xs) }, plane_up: Some(y), tip: tip("U Tile") });
+    out.push(Manipulator { id, name: "V Tile", handle: at(Vec3::new(-w * 0.5, l * (1.0 + gap), z)), origin: at(Vec3::new(-w * 0.5, l, z)), dir: y, ring: None, target: ManipTarget::ModifierParam { index, per_unit: 1.0 / (length.get().max(1e-4) * ys) }, plane_up: Some(x), tip: tip("V Tile") });
 }
 
 /// The Influence and Reaction Value manipulators of slave node `id`.

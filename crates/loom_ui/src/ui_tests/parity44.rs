@@ -87,6 +87,13 @@ fn spotlight_hotspot_and_falloff_circles_are_manipulators() {
     let fall = ms.iter().find(|m| m.name == "Falloff").expect("a Falloff manipulator");
     let r_fall = fall.ring.unwrap();
     assert!((r_fall - 200.0 * (fall0 * 0.5).to_radians().tan()).abs() < 0.01, "the falloff circle at the target");
+    // The two circles lie a few pixels apart: the press takes the nearer.
+    let press = h.screen_of(Vec3::new(r_fall, 0.0, 0.0));
+    let i = h.app.state.active_viewport;
+    let proj = crate::gizmo::Projection::new(h.app.camera_for(i).view_matrix(), h.app.camera_for(i).projection_matrix(h.app.viewport_rects[i].width() / h.app.viewport_rects[i].height()), h.app.viewport_rects[i]);
+    let under: Vec<&str> = ms.iter().filter(|m| m.hits(&proj, press)).map(|m| m.name).collect();
+    eprintln!("manipulators under the falloff press: {under:?}");
+    assert_eq!(crate::viewport_widget::manipulator_at(crate::viewport_widget::manipulators(&h.app), &proj, press).map(|m| m.name), Some("Falloff"));
     // Widen the falloff: drag its circle out along X.
     h.drag(h.screen_of(Vec3::new(r_fall, 0.0, 0.0)), h.screen_of(Vec3::new(r_fall + 40.0, 0.0, 0.0)));
     let fall1 = light_value(&h, spot, "Falloff");
@@ -206,7 +213,9 @@ fn turn_to_patch_turns_quads_into_quad_patches() {
     assert_eq!(patch.patches.len(), 6);
     assert!(patch.patches.iter().all(|p| p.is_quad()), "quad patches");
     // Quads to Quad Patches off: triangles.
-    let cb = h.find(Role::CheckBox, "Quads to Quad Patches");
+    // The Parameters grid: the label, its checkbox to the right on the row.
+    let l = h.find(Role::Label, "Quads to Quad Patches");
+    let cb = h.widgets.iter().filter(|(r, _, w)| *r == Role::CheckBox && w.min.x >= l.max.x - 1.0 && (w.center().y - l.center().y).abs() < l.height()).map(|w| w.2).min_by(|a, b| a.min.x.total_cmp(&b.min.x)).expect("its checkbox");
     h.click(cb.center());
     let patch = h.app.state.scene.eval_mesh(id).value.patch.clone().expect("patches flow up");
     assert_eq!(patch.patches.len(), 12);
