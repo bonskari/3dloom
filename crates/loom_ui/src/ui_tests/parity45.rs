@@ -263,7 +263,8 @@ fn environment_background_honours_the_input_gamma() {
     h.frames(2);
     let uploaded = |h: &Harness, from: usize| -> Vec<u8> {
         h.textures[from..].iter().filter_map(|(_, t)| match &t.image {
-            egui::ImageData::Color(c) if t.pos.is_none() && c.size == [4, 4] => Some(c.pixels[5].r()),
+            // Low Res Environment Background (on by default) halves it to 2 x 2.
+            egui::ImageData::Color(c) if t.pos.is_none() && c.size == [2, 2] => Some(c.pixels[0].r()),
             _ => None,
         }).collect()
     };

@@ -213,7 +213,9 @@ fn sub_object_level(state: &mut AppState, level: u32) -> Result<Value, String> {
     // An active stack entry with levels takes the level itself.
     if let Some(a) = node.active_entry {
         if !node.modifiers[a].modifier.sub_levels().is_empty() {
-            return crate::execute(state, Command::ModifierSubobjectLevel { index: a as u32, level });
+            // Straight to the stack: another trip through execute() would nest a third
+            // execute_inner frame (each over 600 KB in debug builds) under a level hotkey.
+            return crate::stack::execute(state, Command::ModifierSubobjectLevel { index: a as u32, level });
         }
     }
     let levels: Vec<(&'static str, SelectionMode)> = match &node.object {
