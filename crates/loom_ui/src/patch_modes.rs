@@ -26,6 +26,30 @@ fn patch_node(app: &LoomApp) -> Option<(NodeId, PatchMesh, Mat4)> {
     })
 }
 
+/// Shift+Move of a patch handle: a Shift press on a handle (at the Vertex
+/// or Handle level) takes it, and its vertex becomes Corner so the handle
+/// moves on its own. `id` is the sub-object of `node` under the pointer;
+/// returns true when it was a handle of a patch object.
+pub fn shift_handle_press(app: &mut LoomApp, node: NodeId, id: loom_commands::SubObjectId) -> bool {
+    let loom_commands::SubObjectId::Vertex(v) = id else { return false };
+    if !is_handle(app, node, id) {
+        return false;
+    }
+    if !app.state.sub_selection.contains(node, id) {
+        let _ = app.dispatch(Command::SelectSub { node: Some(node.0), ids: vec![v.0], op: loom_commands::SelectOp::Replace });
+    }
+    if let Err(e) = app.dispatch(Command::PatchShiftMoveHandles) {
+        app.state.status_prompt = e;
+    }
+    true
+}
+
+/// `id` of `node` is a patch handle (a lattice point past the vertices).
+pub fn is_handle(app: &LoomApp, node: NodeId, id: loom_commands::SubObjectId) -> bool {
+    let loom_commands::SubObjectId::Vertex(v) = id else { return false };
+    app.state.scene.node(node).and_then(|n| n.edit_patch()).is_some_and(|o| (v.0 as usize) >= o.patch.verts.len())
+}
+
 /// The point (index) nearest `p` on screen within `max_px`, skipping `skip`.
 fn nearest(points: &[Vec3], world: Mat4, pr: &Projection, p: egui::Pos2, max_px: f32, skip: Option<u32>) -> Option<u32> {
     points
@@ -110,7 +134,10 @@ pub fn drag(app: &mut LoomApp, ctx: &egui::Context, pointer: &egui::PointerState
 pub fn click(app: &mut LoomApp, index: usize, p: egui::Pos2, rect: egui::Rect, view: Mat4, proj: Mat4) {
     let pr = Projection::new(view, proj, rect);
     let Some((node, pm, world)) = patch_node(app) else { return };
+    let vertex_level = app.state.selection_mode == loom_commands::SelectionMode::Vertex && !app.state.mesh_patch.handle_level;
     let cmd = match app.state.pick_mode {
+        // The Vertex level: a click anywhere adds a vertex there.
+        Some(PickMode::PatchCreate) if vertex_level => creation_anchor(app, index, p, rect, view, proj).map(|(at, _)| Command::PatchCreatePoint { node: node.0, vertex: None, point: at.to_array() }),
         Some(PickMode::PatchCreate) => match nearest(&pm.verts, world, &pr, p, PICK_PX, None) {
             Some(v) => Some(Command::PatchCreatePoint { node: node.0, vertex: Some(v), point: world.transform_point3(pm.verts[v as usize]).to_array() }),
             None => creation_anchor(app, index, p, rect, view, proj).map(|(at, _)| Command::PatchCreatePoint { node: node.0, vertex: None, point: at.to_array() }),

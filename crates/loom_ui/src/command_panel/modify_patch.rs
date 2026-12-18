@@ -1,9 +1,11 @@
 //! Editable Patch / Edit Patch rollouts: Selection (Vertex, Handle, Edge,
-//! Patch, Element), Geometry (Bind / Unbind, Create, Add Tri / Add Quad,
-//! Weld Selected / Target, Delete, Extrude & Bevel, Tangent Copy /
-//! Paste, Attach, Patch Smooth, Create Shape), Surface (View Steps, Show
-//! Interior Edges, Relax) and Surface Properties (Flip, Unify, Flip Normal
-//! Mode, material IDs, smoothing groups).
+//! Patch, Element), Geometry (Bind / Unbind, Subdivide / Propagate, Create,
+//! Add Tri / Add Quad, Weld Selected / Target, Delete, Extrude & Bevel with
+//! Bevel Smoothing, Tangent Copy / Paste, Attach, Patch Smooth, Create
+//! Shape), Surface (View / Render Steps, Show Interior Edges, Use True Patch
+//! Normals, Relax) and Surface Properties (Vertex: Edit Vertex Colors and
+//! Select Vertex By; Patch: Flip, Unify, Flip Normal Mode, material IDs,
+//! smoothing groups).
 
 use crate::command_panel::modify_poly::action;
 use crate::command_panel::rollout;
@@ -28,6 +30,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut LoomApp, entry: Option<usize>) {
 /// Select By SG and Clear All.
 fn surface_properties(ui: &mut egui::Ui, app: &mut LoomApp) {
     let level = current_level(&app.state);
+    if level == 1 {
+        // The Vertex level: Edit Vertex Colors and Select Vertex By.
+        crate::command_panel::modify_poly::vertex_properties::show_titled(ui, app, "Surface Properties", "Select Vertex By");
+        return;
+    }
     if !matches!(level, 4 | 5) {
         return;
     }
@@ -252,9 +259,18 @@ fn geometry(ui: &mut egui::Ui, app: &mut LoomApp) {
             });
             ui.add_enabled_ui(has && level == 1, |ui| action(ui, app, "Unbind", "Let the selected bound vertices go", Command::PatchUnbind));
         });
-        // Create (Patch / Element levels): click three or four corners.
-        ui.add_enabled_ui(matches!(level, 4 | 5), |ui| {
-            mode(ui, app, "Create", "Click three or four corners (vertices or free space) for a new patch", PickMode::PatchCreate, Command::PatchCreateMode);
+        // Subdivide (Edge / Patch / Element levels) with Propagate.
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(has && matches!(level, 3..=5), |ui| action(ui, app, "Subdivide", "Subdivide the selected patches (or the patches along the selected edges)", Command::PatchSubdivide));
+            let mut pr = mp.patch_propagate;
+            if ui.add_enabled(matches!(level, 3..=5), egui::Checkbox::new(&mut pr, "Propagate")).on_hover_text("Subdivide the neighbouring patches too, so no crack opens").changed() {
+                let _ = app.dispatch(Command::MeshPatchSetting { name: "Propagate".into(), value: pr as u8 as f64 });
+            }
+        });
+        // Create (Vertex level: click to add vertices; Patch / Element levels: click three or four corners).
+        ui.add_enabled_ui(matches!(level, 1 | 4 | 5), |ui| {
+            let hover = if level == 1 { "Click anywhere to add vertices" } else { "Click three or four corners (vertices or free space) for a new patch" };
+            mode(ui, app, "Create", hover, PickMode::PatchCreate, Command::PatchCreateMode);
         });
         ui.horizontal(|ui| {
             ui.add_enabled_ui(has && level == 1, |ui| action(ui, app, "Weld Selected", "Weld the selected vertices within the threshold", Command::PatchWeld));
@@ -346,6 +362,19 @@ fn geometry(ui: &mut egui::Ui, app: &mut LoomApp) {
             if ui.selectable_label(bevel, "Bevel").on_hover_text("Drag the selected patches out, release, then move to outline them and click").clicked() {
                 let _ = app.dispatch(Command::BevelMode);
             }
+            // Bevel Smoothing: set before the bevel; it shapes the sides where they meet.
+            ui.label("Bevel Smoothing");
+            use loom_mesh::patch::BevelSmoothing as B;
+            for (title, name, cur) in [("Start:", "Bevel Smoothing Start", mp.patch_bevel_start), ("Finish:", "Bevel Smoothing Finish", mp.patch_bevel_finish)] {
+                ui.horizontal(|ui| {
+                    ui.label(title);
+                    for (i, (label, m)) in [("Smooth", B::Smooth), ("Linear", B::Linear), ("None", B::None)].into_iter().enumerate() {
+                        if ui.radio(cur == m, label).on_hover_text(format!("{title} {label}")).clicked() {
+                            let _ = app.dispatch(Command::MeshPatchSetting { name: name.into(), value: i as f64 });
+                        }
+                    }
+                });
+            }
         });
         // Tangent (Vertex / Handle levels): copy a handle's direction, paste it on others.
         ui.label("Tangent");
@@ -391,9 +420,20 @@ fn surface(ui: &mut egui::Ui, app: &mut LoomApp, entry: Option<usize>) {
                 set(app, "View Steps", steps as f64);
             }
         });
+        ui.horizontal(|ui| {
+            ui.label("Render Steps:");
+            let mut steps = obj.render_steps.get();
+            if ui.add(crate::spinner::spin(&mut steps, 0..=100)).changed() {
+                set(app, "Render Steps", steps as f64);
+            }
+        });
         let mut interior = obj.show_interior;
         if ui.checkbox(&mut interior, "Show Interior Edges").changed() {
             set(app, "Show Interior Edges", interior as u8 as f64);
+        }
+        let mut normals = obj.true_normals;
+        if ui.checkbox(&mut normals, "Use True Patch Normals").on_hover_text("Shade with the normals of the patch surface itself, not the smoothing groups").changed() {
+            set(app, "Use True Patch Normals", normals as u8 as f64);
         }
         let mp = app.state.mesh_patch.clone();
         ui.separator();

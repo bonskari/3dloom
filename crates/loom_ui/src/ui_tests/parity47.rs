@@ -100,7 +100,7 @@ fn number_keys_follow_the_active_entry_over_an_editable_poly() {
 /// A 30 × 30 Editable Patch of `n` × `n` patches at the origin, a small box
 /// at x = 70 so Zoom Extents leaves room right of the patch; the patch is
 /// selected, framed, the Modify panel open.
-fn editable_patch(h: &mut Harness, n: u32) -> loom_scene::NodeId {
+pub(super) fn editable_patch(h: &mut Harness, n: u32) -> loom_scene::NodeId {
     h.screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1400.0));
     h.cmd(Command::CreatePrimitive { kind: PrimitiveKind::Box, position: [70.0, 0.0, 0.0], size: [2.0, 2.0, 2.0] });
     h.cmd(Command::CreatePatchGrid { quad: true, position: [0.0; 3], length: 30.0, width: 30.0 });
@@ -115,17 +115,17 @@ fn editable_patch(h: &mut Harness, n: u32) -> loom_scene::NodeId {
     id
 }
 
-fn lattice(h: &Harness, id: loom_scene::NodeId) -> loom_mesh::patch::PatchMesh {
+pub(super) fn lattice(h: &Harness, id: loom_scene::NodeId) -> loom_mesh::patch::PatchMesh {
     h.app.state.scene.node(id).unwrap().edit_patch().unwrap().patch.clone()
 }
 
-fn at(h: &Harness, id: loom_scene::NodeId, p: Vec3) -> egui::Pos2 {
+pub(super) fn at(h: &Harness, id: loom_scene::NodeId, p: Vec3) -> egui::Pos2 {
     h.screen_of(h.app.state.scene.object_matrix(id).transform_point3(p))
 }
 
 /// The lowest painted text `label` (the Geometry rollout's, below a tab or
 /// the Selection rollout's of the same name).
-fn click_last(h: &mut Harness, label: &str) {
+pub(super) fn click_last(h: &mut Harness, label: &str) {
     let r = *h.text_rects(label).last().unwrap_or_else(|| panic!("no {label:?} shown"));
     h.click(r.center());
 }

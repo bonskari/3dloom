@@ -296,6 +296,20 @@ fn setting(state: &mut AppState, name: &str, value: f64) -> Result<Value, String
         "Tangent Length" => s.patch_tangent_length = b,
         "Detach Reorient" => s.patch_detach_reorient = b,
         "Attach Reorient" => s.patch_attach_reorient = b,
+        "Propagate" => s.patch_propagate = b,
+        "Bevel Smoothing Start" | "Bevel Smoothing Finish" => {
+            use loom_mesh::patch::BevelSmoothing as B;
+            let m = match value.round() as i64 {
+                0 => B::Smooth,
+                1 => B::Linear,
+                _ => B::None,
+            };
+            if name == "Bevel Smoothing Start" {
+                s.patch_bevel_start = m;
+            } else {
+                s.patch_bevel_finish = m;
+            }
+        }
         _ => return Err(format!("no Editable Mesh / Patch setting {name:?}")),
     }
     Ok(json!({ "settings": serde_json::to_value(&state.mesh_patch).unwrap_or_default() }))

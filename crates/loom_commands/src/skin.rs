@@ -1918,7 +1918,7 @@ pub fn colored_faces(state: &AppState) -> Option<(NodeId, Vec<[u8; 3]>)> {
                     *h = x;
                 }
             }
-            let (steps, interior) = steps.unwrap_or((5, false));
+            let (steps, interior, _) = steps.unwrap_or((5, false, false));
             let t = q.tessellate(steps, interior);
             Some((id, t.vertices().iter().map(|v| [v.position.x.clamp(0.0, 255.0) as u8, v.position.y.clamp(0.0, 255.0) as u8, v.position.z.clamp(0.0, 255.0) as u8]).collect()))
         }

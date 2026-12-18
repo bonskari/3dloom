@@ -55,6 +55,14 @@ pub fn execute(state: &mut AppState, cmd: C) -> Result<Value, String> {
             })?;
             Ok(json!({}))
         }
+        // Editable Patch > Surface Properties (Vertex) > Edit Vertex Colors / Select Vertex By.
+        C::SetVertexColor { rgb } if state.patch_selected() => crate::patch_edit::paint_vertices(state, "Vertex Color", |p| p.color = to_unit(rgb)),
+        C::SetVertexIllumination { rgb } if state.patch_selected() => crate::patch_edit::paint_vertices(state, "Vertex Illumination", |p| p.illum = to_unit(rgb)),
+        C::SetVertexAlpha { alpha } if state.patch_selected() => {
+            let a = (alpha / 100.0).clamp(0.0, 1.0);
+            crate::patch_edit::paint_vertices(state, "Vertex Alpha", move |p| p.alpha = a)
+        }
+        C::SelectByVertexColor { rgb, range, illumination } if state.patch_selected() => crate::patch_edit::select_by_paint(state, to_unit(rgb), to_unit(range), illumination),
         C::SetVertexColor { rgb } => set_vertex_attr(state, "Vertex Color", |v| v.color = to_unit(rgb)),
         C::SetVertexIllumination { rgb } => set_vertex_attr(state, "Vertex Illumination", |v| v.illum = to_unit(rgb)),
         C::SetVertexAlpha { alpha } => {

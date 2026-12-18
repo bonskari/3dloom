@@ -44,7 +44,7 @@ fn smoothing_shell_and_reduction_modifiers_change_counts() {
     let m = s.scene.eval_mesh(a).value.mesh.clone();
     m.check_invariants().unwrap();
     assert_eq!(m.face_count(), 12);
-    assert_eq!(m.faces().iter().filter(|f| f.material_id == 4).count(), 6);
+    assert_eq!(m.faces().iter().filter(|f| f.material_id == 3).count(), 6, "Inner Mat ID 4 is stored as 3, like Set ID");
     execute(&mut s, Command::DeleteModifier { index: 0 }).unwrap();
     // Reduction.
     execute(&mut s, Command::SetParameter { id: a.0, name: "Length Segs".into(), value: 3.0 }).unwrap();
@@ -102,10 +102,10 @@ fn holes_checks_materials_and_deletion_follow_the_selection() {
     assert_eq!(s.scene.eval_mesh(a).value.mesh.face_count(), 6);
     add(&mut s, "Material");
     set(&mut s, 3, "Material ID", 7.0);
-    assert!(s.scene.eval_mesh(a).value.mesh.faces().iter().all(|f| f.material_id == 7));
+    assert!(s.scene.eval_mesh(a).value.mesh.faces().iter().all(|f| f.material_id == 6), "Material ID 7 is stored as 6, like Set ID");
     add(&mut s, "Material By Element");
     set(&mut s, 4, "ID Count", 3.0);
-    assert!(s.scene.eval_mesh(a).value.mesh.faces().iter().all(|f| f.material_id == 1), "one element, first ID");
+    assert!(s.scene.eval_mesh(a).value.mesh.faces().iter().all(|f| f.material_id == 0), "one element, first ID (ID 1, stored as 0)");
     execute(&mut s, Command::SelectionMode { mode: SelectionMode::Object }).unwrap();
     execute(&mut s, Command::DeleteModifier { index: 0 }).unwrap(); // DeleteMesh goes; the box is whole again
     execute(&mut s, Command::SelectStackEntry { index: None }).unwrap();
